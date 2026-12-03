@@ -147,7 +147,7 @@ jobs:
             NuGetPackages/Release/*.snupkg
 
       - name: Add msbuild to PATH
-        uses: microsoft/setup-msbuild@v1.3.2
+        uses: microsoft/setup-msbuild@v3.0.0
         if: matrix.os == 'windows-latest' && matrix.test_legacy
 
 
