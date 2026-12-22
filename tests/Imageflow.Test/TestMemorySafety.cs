@@ -94,14 +94,16 @@ public class TestMemorySafety
     }
 
     [Fact]
-    public void Baseline_GCHandle_DifferentCopy_DoubleFree_DoesNotThrow()
+    public void DuplicateInputCannotPinTheSameSlotTwice()
     {
-        var data = new byte[16];
-        var h1 = GCHandle.Alloc(data, GCHandleType.Pinned);
-        var h2 = h1;
-        h1.Free();
-        var ex = Record.Exception(() => h2.Free());
-        Assert.Null(ex);
+        using var manager = new CountingMemoryManager(TinyPng);
+        using var ctx = new JobContext();
+        void Add() => ctx.AddInputBytesPinned(0, manager.Memory, MemoryLifetimePromise.MemoryIsOwnedByRuntime);
+        Add();
+        Assert.Throws<ArgumentException>(Add);
+        Assert.Equal(1, manager.PinCount);
+        ctx.Dispose();
+        Assert.Equal(1, manager.UnpinCount);
     }
 
     [Fact]
@@ -115,19 +117,16 @@ public class TestMemorySafety
     }
 
     [Fact]
-    public void Baseline_MemoryHandle_ListForeach_DoubleFree_SilentlyProceeds()
+    public void CopiesOfAMemoryHandleUnpinTwice()
     {
-        var data = new ReadOnlyMemory<byte>(new byte[16]);
-        var pinned = data.Pin();
-        var list = new List<MemoryHandle> { pinned, pinned };
-
-        Exception? caught = null;
-        foreach (var active in list)
-        {
-            var ex = Record.Exception(() => active.Dispose());
-            if (ex != null) caught = ex;
-        }
-        Assert.Null(caught);
+        // Demonstrate the hazard with a counter, without double-freeing a real GCHandle.
+        using var manager = new CountingMemoryManager(TinyPng);
+        var pin = manager.Pin();
+        var copy = pin;
+        pin.Dispose();
+        copy.Dispose();
+        Assert.Equal(1, manager.PinCount);
+        Assert.Equal(2, manager.UnpinCount);
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -137,15 +136,11 @@ public class TestMemorySafety
     [Fact]
     public void Issue1_Fixed_PinnedMemoryCount_Is_1_After_SingleCall()
     {
+        using var manager = new CountingMemoryManager(TinyPng);
         using var ctx = new JobContext();
-        ctx.AddInputBytesPinned(0, new ReadOnlyMemory<byte>(TinyPng),
-            MemoryLifetimePromise.MemoryIsOwnedByRuntime);
-
-        var field = typeof(JobContext).GetField("_pinnedMemory",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var pinnedMemory = (System.Collections.IList)field.GetValue(ctx)!;
-
-        Assert.Equal(1, pinnedMemory.Count);
+        ctx.AddInputBytesPinned(0, manager.Memory, MemoryLifetimePromise.MemoryIsOwnedByRuntime);
+        Assert.Equal(1, manager.PinCount);
+        Assert.Equal(0, manager.UnpinCount);
     }
 
     [Fact]
@@ -165,6 +160,62 @@ public class TestMemorySafety
         // Pin and Unpin should be balanced: 1 pin, 1 unpin
         Assert.Equal(1, manager.PinCount);
         Assert.Equal(1, manager.UnpinCount);
+    }
+
+    [Fact]
+    public void InvalidPinDoesNotReachNativeOrLeak()
+    {
+        using var manager = new CountingMemoryManager(TinyPng) { ReturnNullPointer = true };
+        using var ctx = new JobContext();
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytesPinned(0, manager.Memory,
+            MemoryLifetimePromise.MemoryValidUntilAfterJobDisposed));
+        Assert.False(ctx.HasError);
+        Assert.False(ctx.ContainsIoId(0));
+        ctx.Dispose();
+        Assert.Equal(1, manager.PinCount);
+        Assert.Equal(1, manager.UnpinCount);
+    }
+
+    [Fact]
+    public async Task CancellationDuringDisposalIsIgnoredAndThrowingUnpinDoesNotSkipSiblings()
+    {
+        using var ctx = new JobContext();
+        using var response = ctx.Invoke("v0.1/get_version_info"); // Keeps the native handle open.
+        using var cancel = new CancellationTokenSource();
+        var accepted = true;
+        using var registration = cancel.Token.Register(() => accepted = ctx.TryRequestCancellation());
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var first = new CountingMemoryManager(TinyPng)
+        {
+            OnUnpin = () =>
+            {
+                entered.SetResult(true);
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                throw new IOException("Unpin failed");
+            }
+        };
+        using var second = new CountingMemoryManager(TinyPng);
+        ctx.AddInputBytesPinned(0, first.Memory, MemoryLifetimePromise.MemoryValidUntilAfterJobDisposed);
+        ctx.AddInputBytesPinned(1, second.Memory, MemoryLifetimePromise.MemoryValidUntilAfterJobDisposed);
+
+        var disposing = Task.Run(ctx.Dispose);
+        try
+        {
+            Assert.Same(entered.Task, await Task.WhenAny(entered.Task, disposing));
+            cancel.Cancel();
+        }
+        finally
+        {
+            release.Set();
+        }
+        await Assert.ThrowsAsync<IOException>(() => disposing);
+        Assert.False(accepted);
+        ctx.Dispose();
+        Assert.Equal(1, first.PinCount);
+        Assert.Equal(1, first.UnpinCount);
+        Assert.Equal(1, second.PinCount);
+        Assert.Equal(1, second.UnpinCount);
     }
 
     [Fact]
@@ -217,16 +268,24 @@ public class TestMemorySafety
     // Issue 3 FIXED: FinishWithTimeout cancellation works
     // ═══════════════════════════════════════════════════════════
 
+    private static async Task WaitForTimeoutAsync(FinishJobBuilder builder)
+    {
+        var token = builder.Token;
+        var fired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = watchdog.Token.Register(() => fired.TrySetResult(false));
+        using var registration = token.Register(() => fired.TrySetResult(true));
+        Assert.True(await fired.Task.ConfigureAwait(true));
+    }
+
     [Fact]
     public async Task Issue3_Fixed_FinishWithTimeout_1ms_Does_Cancel()
     {
         using var job = new ImageJob();
-        var builder = job.Decode(TinyPng)
+        using var builder = job.Decode(TinyPng)
             .EncodeToBytes(new GifEncoder())
             .FinishWithTimeout(1);
-
-        // Give the CTS timer enough time to fire even on slow CI runners
-        await Task.Delay(500);
+        await WaitForTimeoutAsync(builder);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => builder.InProcessAsync());
     }
@@ -235,20 +294,10 @@ public class TestMemorySafety
     public async Task Issue3_Fixed_FinishWithTimeout_Token_Fires()
     {
         using var job = new ImageJob();
-        var builder = job.Decode(TinyPng)
+        using var builder = job.Decode(TinyPng)
             .EncodeToBytes(new GifEncoder())
-            .FinishWithTimeout(100);
-
-        var tokenField = typeof(FinishJobBuilder).GetField("_token",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var token = (CancellationToken)tokenField.GetValue(builder)!;
-
-        int callbackFired = 0;
-        token.Register(() => Interlocked.Increment(ref callbackFired));
-
-        await Task.Delay(5000);
-
-        Assert.Equal(1, callbackFired);
+            .FinishWithTimeout(1);
+        await WaitForTimeoutAsync(builder);
         _output.WriteLine("FinishWithTimeout callback fired — CTS stays alive.");
     }
 
@@ -256,12 +305,11 @@ public class TestMemorySafety
     public async Task Issue3_SetCancellationTimeout_Also_Cancels()
     {
         using var job = new ImageJob();
-        var builder = job.Decode(TinyPng)
+        using var builder = job.Decode(TinyPng)
             .EncodeToBytes(new GifEncoder())
             .Finish()
             .SetCancellationTimeout(1);
-
-        await Task.Delay(500);
+        await WaitForTimeoutAsync(builder);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => builder.InProcessAsync());
     }
@@ -280,18 +328,14 @@ public class TestMemorySafety
             .Finish();
 
         builder.SetCancellationTimeout(10000);
-        var field = typeof(FinishJobBuilder).GetField("_tokenSource",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var first = (CancellationTokenSource)field.GetValue(builder)!;
-
+        var first = builder.Token;
         builder.SetCancellationTimeout(20000);
-        var second = (CancellationTokenSource)field.GetValue(builder)!;
+        var second = builder.Token;
+        Assert.NotEqual(first, second);
+        Assert.Throws<ObjectDisposedException>(() => first.WaitHandle);
 
-        Assert.NotSame(first, second);
-
-        // The old CTS should be disposed: Cancel() throws ObjectDisposedException
-        Assert.Throws<ObjectDisposedException>(() => first.Cancel());
-        _output.WriteLine("first.Cancel() threw ObjectDisposedException — properly disposed.");
+        builder.WithCancellationToken(default);
+        Assert.Throws<ObjectDisposedException>(() => second.WaitHandle);
     }
 
     [Fact]
@@ -309,13 +353,9 @@ public class TestMemorySafety
             .Finish();
 
         builder.SetCancellationTimeout(10000);
-        var field = typeof(FinishJobBuilder).GetField("_tokenSource",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var cts = (CancellationTokenSource)field.GetValue(builder)!;
-
+        var token = builder.Token;
         builder.Dispose();
-
-        Assert.Throws<ObjectDisposedException>(() => cts.Cancel());
+        Assert.Throws<ObjectDisposedException>(() => token.WaitHandle);
         _output.WriteLine("Final CTS disposed on builder.Dispose().");
     }
 
@@ -330,7 +370,7 @@ public class TestMemorySafety
         using var ctx = new JobContext();
         ctx.AddInputBytesPinned(0, TinyPng);
         ctx.AddOutputBuffer(1);
-        ctx.ExecuteImageResizer4CommandStringInternal(0, 1, "w=1&h=1&format=png");
+        using var response = ctx.ExecuteImageResizer4CommandStringInternal(0, 1, "w=1&h=1&format=png");
 
         var stream = ctx.GetOutputBuffer(1);
         Assert.True(stream.CanRead);
@@ -346,7 +386,7 @@ public class TestMemorySafety
         using var ctx = new JobContext();
         ctx.AddInputBytesPinned(0, TinyPng);
         ctx.AddOutputBuffer(1);
-        ctx.ExecuteImageResizer4CommandStringInternal(0, 1, "w=1&h=1&format=png");
+        using var response = ctx.ExecuteImageResizer4CommandStringInternal(0, 1, "w=1&h=1&format=png");
 
         var stream = ctx.GetOutputBuffer(1);
         stream.Dispose();
@@ -831,6 +871,8 @@ public class TestMemorySafety
         private GCHandle _gcHandle;
         public int PinCount;
         public int UnpinCount;
+        public bool ReturnNullPointer { get; set; }
+        public Action? OnUnpin { get; set; }
 
         public CountingMemoryManager(byte[] data)
         {
@@ -845,13 +887,14 @@ public class TestMemorySafety
             Interlocked.Increment(ref PinCount);
             unsafe
             {
-                return new MemoryHandle((byte*)_gcHandle.AddrOfPinnedObject() + elementIndex, default, this);
+                return new MemoryHandle(ReturnNullPointer ? null : (byte*)_gcHandle.AddrOfPinnedObject() + elementIndex, default, this);
             }
         }
 
         public override void Unpin()
         {
             Interlocked.Increment(ref UnpinCount);
+            OnUnpin?.Invoke();
         }
 
         protected override void Dispose(bool disposing)

@@ -46,8 +46,6 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
 
 #if NET6_0_OR_GREATER
     private long PreallocationSize => (_writeHints?.MultipleWritesExpected == true && _writeHints?.ExpectedSize > 0) ? (long)(_writeHints?.ExpectedSize ?? 0) : 0;
-#else
-    private long PreallocationSize => 0;
 #endif
     private readonly bool _useFileStream;
 
@@ -63,63 +61,51 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
 
     public void Finished()
     {
+        ObjectDisposedHelper.ThrowIf(_disposed, this);
+        Close();
+    }
+
+    private void Close()
+    {
+        _finishCalled = true;
+        using var stream = _stream;
+        using var handle = _handle;
+        _stream = null;
+        _handle = null;
         if (PerformHardFlush)
         {
 #if NET6_0_OR_GREATER
-            if (_handle != null) RandomAccess.FlushToDisk(_handle);
+            if (handle != null) RandomAccess.FlushToDisk(handle);
 #endif
 #if NETSTANDARD2_1_OR_GREATER
-            _stream?.Flush(true);
+            stream?.Flush(true);
 #endif
         }
-        _stream?.Dispose(); //Auto soft flushes
-        _stream = null;
-        _handle?.Dispose();
-        _handle = null;
-        _finishCalled = true;
     }
 
     public ValueTask FinishedAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedHelper.ThrowIf(_disposed, this);
-        _finishCalled = true;
-        if (_handle != null)
-        {
-            if (PerformHardFlush)
-            {
-#if NET6_0_OR_GREATER
-                RandomAccess.FlushToDisk(_handle);
-#endif
-            }
-            _handle.Dispose();
-            _handle = null;
-        }
+#if NETSTANDARD2_1_OR_GREATER
         if (_stream != null)
         {
-            var tempStreamRef = _stream;
+            _finishCalled = true;
+            var stream = _stream;
             _stream = null;
+            if (!PerformHardFlush) return stream.DisposeAsync();
 
-            if (PerformHardFlush)
+            // Cancellation can skip the hard flush, but must never skip closing the file.
+            return new ValueTask(Task.Run(() =>
             {
-#if NETSTANDARD2_1_OR_GREATER
-                return new ValueTask(Task.Run(() =>
+                using (stream)
                 {
-                    tempStreamRef.Flush(true);
-                    tempStreamRef.Dispose();
-                }, cancellationToken));
-#endif
-            }
-            else
-            {
-#if NETSTANDARD2_1_OR_GREATER
-                // It will flush before disposal, just not the OS buffers.
-                return tempStreamRef.DisposeAsync();
-#else
-                tempStreamRef.Dispose(); // We can't access DisposeAsync OR Flush(true)
-#endif
-            }
-
+                    cancellationToken.ThrowIfCancellationRequested();
+                    stream.Flush(true);
+                }
+            }, CancellationToken.None));
         }
+#endif
+        Close();
         return default;
     }
     /// <summary>
@@ -162,24 +148,23 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
     private bool _disposed;
     public void Dispose()
     {
+        if (_disposed) return;
         _disposed = true;
         _position = null;
         _pendingPosition = null;
-        if (!_finishCalled)
-        {
-            Finished();
-        }
+        if (!_finishCalled) Close();
     }
 
-    private FileStream CreateOpen(bool asynchronous, long firstWriteSize)
+    // ExpectedSize may be a 64-bit file size. Only the write pattern determines buffering.
+    internal static int GetBufferSize(OutputSinkHints hints) => hints.MultipleWritesExpected == false ? 1 : 80 * 1024;
+
+    private FileStream CreateOpen(bool asynchronous)
     {
         if (_writeHints == null) throw new InvalidOperationException("Write hints must be set before opening the file.");
         var fileOptions = asynchronous ? FileOptions.Asynchronous : FileOptions.None;
         if (UseWriteThrough) fileOptions |= FileOptions.WriteThrough;
 
-        int bufferSize = _writeHints.MultipleWritesExpected == false
-            ? 1
-            : 80 * 1024;
+        var bufferSize = GetBufferSize(_writeHints);
 
         var fileShare = _options.ShareReadAccess ? FileShare.Read : FileShare.None;
 
@@ -211,7 +196,7 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
     }
 #endif
 
-    private void Prepare(long firstWriteSize, bool asynchronous)
+    private void Prepare(bool asynchronous)
     {
         ObjectDisposedHelper.ThrowIf(_disposed, this);
         if (_finishCalled) throw new InvalidOperationException("FileDestination.Finished already called, no more writes allowed.");
@@ -225,7 +210,7 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
                     Asynchronous: asynchronous
                 );
             }
-            _stream ??= CreateOpen(asynchronous, firstWriteSize);
+            _stream ??= CreateOpen(asynchronous);
         }
         else
         {
@@ -240,12 +225,14 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
 
     public Task RequestCapacityAsync(int bytes)
     {
+        ObjectDisposedHelper.ThrowIf(_disposed, this);
         _writeHints ??= new OutputSinkHints(ExpectedSize: bytes, MultipleWritesExpected: false, Asynchronous: true);
         _writeHints = _writeHints with { ExpectedSize = Math.Max(_writeHints!.ExpectedSize ?? 0, (long)bytes) };
         return Task.CompletedTask;
     }
     public void SetHints(OutputSinkHints hints)
     {
+        ObjectDisposedHelper.ThrowIf(_disposed, this);
         if (_writeHints != null) throw new InvalidOperationException("FileDestination.SetHints cannot be called twice, or after a Write/FastWriteAsync/WriteAsync or RequestCapacityAsync.");
         _writeHints = hints;
     }
@@ -261,7 +248,7 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
 
     public async ValueTask FastWriteAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
-        Prepare(data.Length, asynchronous: true);
+        Prepare(asynchronous: true);
         _writeCallCount++;
         _position ??= 0;
         if (_pendingPosition.HasValue) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
@@ -301,7 +288,7 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
 
     public void WriteInternal(ReadOnlySpan<byte> data, ReadOnlyMemory<byte>? memory)
     {
-        Prepare(data.Length, asynchronous: false);
+        Prepare(asynchronous: false);
         _writeCallCount++;
         _position ??= 0;
         if (_pendingPosition.HasValue) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");

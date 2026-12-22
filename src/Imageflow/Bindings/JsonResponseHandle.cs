@@ -12,12 +12,24 @@ namespace Imageflow.Bindings;
 /// </summary>
 internal sealed class JsonResponseHandle : SafeHandleZeroOrMinusOneIsInvalid, IAssertReady
 {
-    private int _parentReferenced;
+    internal static JsonResponseHandle Create(JobContextHandle parent, IntPtr ptr)
+    {
+        if (ptr == IntPtr.Zero || ptr == new IntPtr(-1))
+        {
+            throw new ImageflowAssertionFailed("Native code returned an invalid JSON response");
+        }
 
-    public JsonResponseHandle(JobContextHandle parent, IntPtr ptr)
+        // The constructor cannot publish a pointer before acquiring the parent.
+        var response = new JsonResponseHandle(parent);
+        response.SetHandle(ptr);
+        return response;
+    }
+
+    private JsonResponseHandle(JobContextHandle parent)
         : base(true)
     {
         ParentContext = parent ?? throw new ArgumentNullException(nameof(parent));
+        parent.AssertReady();
 
         var addRefSucceeded = false;
         parent.DangerousAddRef(ref addRefSucceeded);
@@ -25,14 +37,11 @@ internal sealed class JsonResponseHandle : SafeHandleZeroOrMinusOneIsInvalid, IA
         {
             throw new ArgumentException("SafeHandle.DangerousAddRef failed", nameof(parent));
         }
-
-        _parentReferenced = 1;
-        SetHandle(ptr);
     }
 
     public JobContextHandle ParentContext { get; }
 
-    public bool IsValid => !IsInvalid && !IsClosed && ParentContext.IsValid;
+    public bool IsValid => !IsInvalid && !IsClosed && !ParentContext.Terminating && ParentContext.IsValid;
 
     public void AssertReady()
     {
@@ -45,15 +54,12 @@ internal sealed class JsonResponseHandle : SafeHandleZeroOrMinusOneIsInvalid, IA
 #pragma warning restore SYSLIB0004
     protected override bool ReleaseHandle()
     {
-        // The base class, the caller, handles interlocked / sync and preventing multiple calls.
-        // We check ParentContext just in case someone went wild with DangerousRelease elsewhere.
-        // It's a process-ending error if ParentContext is invalid.
-        if (ParentContext.IsValid)
+        // SafeHandle calls ReleaseHandle once, only for a published, valid pointer.
+        try
         {
             NativeMethods.imageflow_json_response_destroy(ParentContext, handle);
         }
-
-        if (Interlocked.Exchange(ref _parentReferenced, 0) == 1)
+        finally
         {
             ParentContext.DangerousRelease();
         }

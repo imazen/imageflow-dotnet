@@ -37,11 +37,13 @@ internal sealed class JobContextHandle : SafeHandleZeroOrMinusOneIsInvalid, IAss
         SetHandle(ptr);
     }
 
+    // A child reference can keep the native allocation alive after logical disposal.
+    internal volatile bool Terminating;
     public bool IsValid => !IsInvalid && !IsClosed;
 
     public void AssertReady()
     {
-        ObjectDisposedHelper.ThrowIf(!IsValid, this);
+        ObjectDisposedHelper.ThrowIf(Terminating || !IsValid, this);
     }
 
     public Exception? DisposeAllowingException()

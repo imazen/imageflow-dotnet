@@ -591,7 +591,7 @@ internal static class WindowsLoadLibrary
 internal static class UnixLoadLibrary
 {
     // TODO: unsure if this works on Mac OS X; it might be libc instead. dncore works, but mono is untested
-    [DllImport("libdl.so", SetLastError = true, CharSet = CharSet.Ansi)]
+    [DllImport("libdl.so", SetLastError = true, CharSet = CharSet.Ansi, BestFitMapping = false, ThrowOnUnmappableChar = true)]
     private static extern IntPtr dlopen(string fileName, int flags);
 
     public static IntPtr Execute(string fileName)

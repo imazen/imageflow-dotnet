@@ -9,11 +9,19 @@ public class StreamDestination(Stream underlying, bool disposeUnderlying) : IOut
 
     public void Dispose()
     {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing) return;
+        var stream = _underlying;
+        _underlying = null;
         if (disposeUnderlying)
         {
-            _underlying?.Dispose();
+            stream?.Dispose();
         }
-        _underlying = null!;
     }
 
     public Task RequestCapacityAsync(int bytes)

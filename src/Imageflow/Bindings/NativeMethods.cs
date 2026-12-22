@@ -100,7 +100,7 @@ internal static class NativeMethods
         IntPtr jsonBuffer, UIntPtr jsonBufferSize);
 
     [DllImport("imageflow", CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr imageflow_context_memory_allocate(JobContextHandle context, IntPtr bytes,
+    public static extern IntPtr imageflow_context_memory_allocate(JobContextHandle context, UIntPtr bytes,
         IntPtr filename, int line);
 
     [DllImport("imageflow", CallingConvention = CallingConvention.Cdecl)]

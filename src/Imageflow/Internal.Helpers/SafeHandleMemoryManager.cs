@@ -174,12 +174,14 @@ internal sealed unsafe class SafeHandleMemoryManager : MemoryManager<byte>
 
     private void ReleaseHandles()
     {
-        _innerHandle?.DangerousRelease();
-        _outerHandle.DangerousRelease();
-
-        if (_length != 0)
+        try
         {
-            GC.RemoveMemoryPressure(_length);
+            _innerHandle?.DangerousRelease();
+        }
+        finally
+        {
+            if (_length != 0) GC.RemoveMemoryPressure(_length);
+            _outerHandle.DangerousRelease();
         }
     }
 

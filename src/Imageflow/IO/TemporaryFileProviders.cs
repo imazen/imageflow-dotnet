@@ -1,4 +1,5 @@
 using System.IO.MemoryMappedFiles;
+using Imageflow.Internal.Helpers;
 
 namespace Imageflow.IO;
 
@@ -106,11 +107,12 @@ internal class TemporaryFile : ITemporaryFile
 
     public void Dispose()
     {
+        Exception? failure = null;
         foreach (var d in _cleanup)
         {
             if (d.TryGetTarget(out var disposable))
             {
-                disposable.Dispose();
+                DisposeHelpers.TryDispose(disposable, ref failure);
             }
         }
         _cleanup.Clear();
@@ -119,5 +121,6 @@ internal class TemporaryFile : ITemporaryFile
             File.Delete(Path);
             _deleteOnDispose = false;
         }
+        DisposeHelpers.Rethrow(failure);
     }
 }

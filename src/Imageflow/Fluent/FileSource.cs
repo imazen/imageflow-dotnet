@@ -1,6 +1,7 @@
 namespace Imageflow.Fluent;
 
 using System.Runtime.InteropServices;
+using Imageflow.Internal.Helpers;
 
 public sealed class FileSource : IAsyncMemorySource, IMemorySource
 {
@@ -8,6 +9,7 @@ public sealed class FileSource : IAsyncMemorySource, IMemorySource
 
     private readonly string _path;
     private IAsyncMemorySource? _underlying;
+    private bool _disposed;
 
     public FileSource(string path)
     {
@@ -38,21 +40,37 @@ public sealed class FileSource : IAsyncMemorySource, IMemorySource
 
     public async ValueTask<ReadOnlyMemory<byte>> BorrowReadOnlyMemoryAsync(CancellationToken cancellationToken)
     {
+        ObjectDisposedHelper.ThrowIf(_disposed, this);
 #if NETSTANDARD2_1_OR_GREATER
-    return await File.ReadAllBytesAsync(_path, cancellationToken).ConfigureAwait(false);
+        return await File.ReadAllBytesAsync(_path, cancellationToken).ConfigureAwait(false);
 #else
-        _underlying ??= BufferedStreamSource.UseEntireStreamAndDisposeWithSource(ReadUnbuffered(_path));
+        if (_underlying == null)
+        {
+            var stream = ReadUnbuffered(_path);
+            try
+            {
+                _underlying = BufferedStreamSource.UseEntireStreamAndDisposeWithSource(stream);
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
+        }
         return await _underlying.BorrowReadOnlyMemoryAsync(cancellationToken).ConfigureAwait(false);
 #endif
     }
 
     public ReadOnlyMemory<byte> BorrowReadOnlyMemory()
     {
+        ObjectDisposedHelper.ThrowIf(_disposed, this);
         return File.ReadAllBytes(_path);
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _underlying?.Dispose();
         _underlying = null;
     }

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 using Imageflow.Bindings;
 using Imageflow.Fluent;
@@ -40,10 +39,12 @@ public class TestAuditFixes0152
         // At EOF and past EOF should return empty segment, not throw
         ms.Position = 10;
         Assert.True(ms.TryGetBufferSliceAfterPosition(out var atEnd));
+        Assert.Equal(26, atEnd.Offset);
         Assert.Equal(0, atEnd.Count);
 
         ms.Position = 15;
         Assert.True(ms.TryGetBufferSliceAfterPosition(out var pastEnd));
+        Assert.Equal(26, pastEnd.Offset);
         Assert.Equal(0, pastEnd.Count);
     }
 
@@ -77,6 +78,8 @@ public class TestAuditFixes0152
         Assert.True(TextHelpers.TryEncodeAsciiNullTerminated("v1/test".AsSpan(), buf, out var slice));
         Assert.Equal(8, slice.Length);
         Assert.Equal(0, slice[^1]);
+        Assert.Equal(0xFF, buf[slice.Length]);
+        Assert.Equal(0xFF, buf[^1]);
         Assert.Equal("v1/test", System.Text.Encoding.ASCII.GetString(slice[..^1].ToArray()));
     }
 
@@ -129,43 +132,92 @@ public class TestAuditFixes0152
     }
 
     [Fact]
-    public void JobContext_RequestCancellation_AfterDispose_DoesNotThrow()
+    public unsafe void PinsKeepBothHandlesAliveUntilLastUnpin()
     {
-        var ctx = new JobContext();
-        var requestCancel = typeof(JobContext).GetMethod("RequestCancellation",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        using var outer = new TrackingSafeHandle();
+        using var inner = new TrackingSafeHandle();
+        byte* bytes = stackalloc byte[4];
+        using var manager = SafeHandleMemoryManager.BorrowFromHandles(outer, inner, (IntPtr)bytes, 4);
+        var view = manager.Memory.Slice(2);
+        Assert.Throws<ArgumentOutOfRangeException>(() => manager.Pin(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => manager.Pin(5));
+        var first = manager.Pin();
+        var second = view.Pin();
+        Assert.Equal((IntPtr)(bytes + 2), (IntPtr)second.Pointer);
 
-        ctx.Dispose();
-
-        var ex = Record.Exception(() => requestCancel.Invoke(ctx, null));
-        Assert.Null(ex);
+        outer.Dispose();
+        inner.Dispose();
+        ((IDisposable)manager).Dispose();
+        first.Dispose();
+        Assert.False(outer.Released);
+        Assert.False(inner.Released);
+        Assert.Throws<ObjectDisposedException>(() => _ = view.Span.Length);
+        Assert.Throws<ObjectDisposedException>(() => view.Pin());
+        second.Dispose();
+        Assert.True(inner.Released);
+        Assert.True(outer.Released);
     }
 
     [Fact]
-    public async Task JobContext_ConcurrentCancellationAndDispose_Stress()
+    public void FailedInnerReferenceRollsBackOuterReference()
     {
-        var requestCancel = typeof(JobContext).GetMethod("RequestCancellation",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        using var outer = new TrackingSafeHandle();
+        using var inner = new TrackingSafeHandle();
+        inner.Dispose();
+        Assert.Throws<ObjectDisposedException>(() =>
+            SafeHandleMemoryManager.BorrowFromHandles(outer, inner, new IntPtr(1), 1));
+        outer.Dispose();
+        Assert.True(outer.Released);
+    }
 
-        for (var i = 0; i < 150; i++)
-        {
-            var ctx = new JobContext();
-            using var gate = new ManualResetEventSlim(false);
+    [Fact]
+    public void JobContext_AcceptsCancellationOnlyBeforeTermination()
+    {
+        using var ctx = new JobContext();
+        Assert.True(ctx.TryRequestCancellation());
+        ctx.Dispose();
+        Assert.False(ctx.TryRequestCancellation());
+    }
 
-            var t1 = Task.Run(() =>
-            {
-                gate.Wait();
-                requestCancel.Invoke(ctx, null);
-            });
-            var t2 = Task.Run(() =>
-            {
-                gate.Wait();
-                ctx.Dispose();
-            });
+    [Fact]
+    public void JobContext_RejectsCancellationAndCallsWhileResponseKeepsHandleAlive()
+    {
+        using var ctx = new JobContext();
+        using var response = ctx.Invoke("v0.1/get_version_info");
+        Assert.Equal(200, response.ImageflowErrorCode);
+        ctx.Dispose();
 
-            gate.Set();
-            await Task.WhenAll(t1, t2);
-        }
+        Assert.True(ctx.IsDisposed);
+        Assert.False(ctx.TryRequestCancellation());
+        Assert.Throws<ObjectDisposedException>(ctx.AssertReady);
+        Assert.Throws<ObjectDisposedException>(() => ctx.HasError);
+        Assert.Throws<ObjectDisposedException>(() => response.ImageflowErrorCode);
+        Assert.Throws<ObjectDisposedException>(() => response.CopyBytes());
+        response.Dispose();
+        Assert.False(ctx.TryRequestCancellation());
+    }
+
+    [Fact]
+    public void DisposingResponseRejectsReadsEvenWithOutstandingMemory()
+    {
+        using var ctx = new JobContext();
+        using var response = (ImageflowJsonResponse)ctx.Invoke("v0.1/get_version_info");
+        using var lease = response.BorrowMemory();
+        Assert.Equal(200, response.ImageflowErrorCode);
+        response.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => response.ImageflowErrorCode);
+        Assert.Throws<ObjectDisposedException>(() => response.BorrowMemory());
+        Assert.Throws<ObjectDisposedException>(() => response.CopyString());
+    }
+
+    [Fact]
+    public void InvalidResponseCannotLeakAParentReference()
+    {
+        using var parent = new JobContextHandle();
+        Assert.Throws<ImageflowAssertionFailed>(() => JsonResponseHandle.Create(parent, IntPtr.Zero));
+        parent.Dispose();
+        Assert.True(parent.IsClosed);
+        Assert.Throws<ObjectDisposedException>(() => JsonResponseHandle.Create(parent, new IntPtr(1)));
     }
 
     [Fact]
@@ -186,6 +238,13 @@ public class TestAuditFixes0152
             MemoryLifetimePromise.MemoryValidUntilAfterJobDisposed));
         Assert.False(ctx.HasError);
 
+        var emptyTail = new ArraySegment<byte>(TinyPng, TinyPng.Length, 0);
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytes(0, emptyTail));
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytesPinned(0, emptyTail));
+        Assert.Throws<ArgumentException>(() => ctx.Invoke("v0.1/get_version_info", ReadOnlySpan<byte>.Empty));
+        Assert.False(ctx.ContainsIoId(0));
+        Assert.False(ctx.HasError);
+
         // Context is still usable for real data after rejected empty calls.
         ctx.AddInputBytes(0, TinyPng);
         var info = ctx.GetImageInfo(0);
@@ -203,13 +262,11 @@ public class TestAuditFixes0152
             .Finish()
             .WithCancellationTimeout(60_000);
 
-        var field = typeof(FinishJobBuilder).GetField("_tokenSource",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var cts = (CancellationTokenSource)field.GetValue(builder)!;
+        var token = builder.Token;
 
         await builder.InProcessAndDisposeAsync();
 
-        Assert.Throws<ObjectDisposedException>(() => cts.Cancel());
+        Assert.Throws<ObjectDisposedException>(() => token.WaitHandle);
     }
 
     [Fact]
@@ -223,12 +280,10 @@ public class TestAuditFixes0152
             .Finish()
             .WithCancellationTimeout(60_000);
 
-        var field = typeof(FinishJobBuilder).GetField("_tokenSource",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var cts = (CancellationTokenSource)field.GetValue(builder)!;
+        var token = builder.Token;
 
         await Assert.ThrowsAsync<IOException>(() => builder.InProcessAndDisposeAsync());
-        Assert.Throws<ObjectDisposedException>(() => cts.Cancel());
+        Assert.Throws<ObjectDisposedException>(() => token.WaitHandle);
     }
 
     [Fact]
@@ -296,6 +351,7 @@ public class TestAuditFixes0152
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => source.BorrowReadOnlyMemoryAsync(cts.Token).AsTask());
 
+        Assert.False(stream.CopyDestination!.CanRead);
         Assert.Equal(1, stream.Position);
 
         var recovered = await source.BorrowReadOnlyMemoryAsync(CancellationToken.None);
@@ -314,11 +370,32 @@ public class TestAuditFixes0152
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => source.BorrowReadOnlyMemoryAsync(cts.Token).AsTask());
 
+        Assert.False(stream.CopyDestination!.CanRead);
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask());
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BufferedStreamSource_PartialSyncFailureRestoresOrRejectsRetry(bool seekable)
+    {
+        using var stream = new PartialCancelStream([10, 20, 30, 40], seekable, null);
+        if (seekable) stream.Position = 1;
+        using var source = (IMemorySource)BufferedStreamSource.BorrowStreamRemainder(stream);
+        Assert.Throws<IOException>(() => source.BorrowReadOnlyMemory());
+        if (seekable)
+        {
+            Assert.Equal(1, stream.Position);
+            Assert.Equal(new byte[] { 20, 30, 40 }, source.BorrowReadOnlyMemory().ToArray());
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(() => source.BorrowReadOnlyMemory());
+        }
+    }
+
+    [Fact(Timeout = 10000)]
     public async Task BufferedStreamSource_ConcurrentBorrows_CopyOnceAndShareResult()
     {
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -326,18 +403,21 @@ public class TestAuditFixes0152
         using var source = BufferedStreamSource.BorrowStreamRemainder(stream);
 
         var t1 = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
-        var t2 = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
-
         await stream.EnteredFirstRead.ConfigureAwait(true);
+        using var cancel = new CancellationTokenSource();
+        var waiter = source.BorrowReadOnlyMemoryAsync(cancel.Token).AsTask();
+        var t2 = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiter);
         release.SetResult(true);
 
         var results = await Task.WhenAll(t1, t2).ConfigureAwait(true);
         Assert.Equal(1, stream.CopyStarts);
         Assert.Equal(TinyPng, results[0].ToArray());
-        Assert.Equal(TinyPng, results[1].ToArray());
+        Assert.Equal(results[0], results[1]);
     }
 
-    [Fact]
+    [Fact(Timeout = 10000)]
     public async Task BufferedStreamSource_DisposedDuringCopy_DoesNotLeakCopy()
     {
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -347,14 +427,26 @@ public class TestAuditFixes0152
         var borrowTask = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
         await stream.EnteredFirstRead.ConfigureAwait(true);
 
+        var waiter = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
         source.Dispose();
         release.SetResult(true);
 
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => borrowTask).ConfigureAwait(true);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => borrowTask);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => waiter);
+        Assert.False(stream.CopyDestination!.CanRead);
+        Assert.Equal(1, stream.CopyStarts);
+    }
 
-        var copyField = typeof(BufferedStreamSource).GetField("_copy",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        Assert.Null(copyField.GetValue(source));
+    [Fact]
+    public async Task BufferedStreamSource_ThrowingOwnedStreamDoesNotLeakPooledCopy()
+    {
+        var stream = new GatedNonSeekableStream(TinyPng, Task.CompletedTask) { ThrowOnDispose = true };
+        var source = BufferedStreamSource.UseStreamRemainderAndDisposeWithSource(stream);
+        await source.BorrowReadOnlyMemoryAsync(default);
+        Assert.True(stream.CopyDestination!.CanRead);
+        Assert.Throws<IOException>(source.Dispose);
+        Assert.False(stream.CopyDestination.CanRead);
+        source.Dispose();
     }
 
     [Fact]
@@ -393,7 +485,7 @@ public class TestAuditFixes0152
         }
     }
 
-    private sealed class PartialCancelStream(byte[] data, bool canSeek, CancellationTokenSource cancelAfterFirstChunk) : Stream
+    private sealed class PartialCancelStream(byte[] data, bool canSeek, CancellationTokenSource? cancelAfterFirstChunk) : Stream
     {
         private int _pos;
         private bool _canceledOnce;
@@ -412,7 +504,24 @@ public class TestAuditFixes0152
             }
         }
         public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public Stream? CopyDestination { get; private set; }
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+        {
+            CopyDestination = destination;
+            return base.CopyToAsync(destination, bufferSize, cancellationToken);
+        }
+
+        private bool _failNextRead;
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_failNextRead)
+            {
+                _failNextRead = false;
+                throw new IOException("Read failed after first chunk");
+            }
+            return ReadChunk(buffer.AsSpan(offset, count), default);
+        }
+
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
             return Task.FromResult(ReadChunk(buffer.AsSpan(offset, count), cancellationToken));
@@ -434,7 +543,8 @@ public class TestAuditFixes0152
                 var n = Math.Min(2, Math.Min(dest.Length, data.Length - _pos));
                 data.AsSpan(_pos, n).CopyTo(dest);
                 _pos += n;
-                cancelAfterFirstChunk.Cancel();
+                if (cancelAfterFirstChunk == null) _failNextRead = true;
+                else cancelAfterFirstChunk.Cancel();
                 return n;
             }
 
@@ -465,6 +575,20 @@ public class TestAuditFixes0152
         private int _pos;
         public int CopyStarts;
         public Task EnteredFirstRead => _entered.Task;
+        public Stream? CopyDestination { get; private set; }
+        public bool ThrowOnDispose { get; set; }
+
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken cancellationToken)
+        {
+            CopyDestination = destination;
+            return base.CopyToAsync(destination, bufferSize, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing && ThrowOnDispose) throw new IOException("Close failed");
+        }
 
         public override bool CanRead => true;
         public override bool CanSeek => false;

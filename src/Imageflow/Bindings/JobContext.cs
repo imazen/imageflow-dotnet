@@ -14,15 +14,13 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 {
     private readonly JobContextHandle _handle;
     private readonly object _lifecycleLock = new();
-    private bool _terminating;
     private List<MemoryHandle>? _pinnedMemory;
-    private List<IDisposable>? _toDispose;
 
     private JobContextHandle Handle
     {
         get
         {
-            ObjectDisposedHelper.ThrowIf(!_handle.IsValid, this);
+            ObjectDisposedHelper.ThrowIf(IsDisposed, this);
             return _handle;
         }
     }
@@ -66,7 +64,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
             PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
 #endif
         };
-        var ms = new MemoryStream();
+        using var ms = new MemoryStream();
         using (var utf8JsonWriter = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
         {
             JsonSerializer.Serialize(utf8JsonWriter, obj, options);
@@ -85,7 +83,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 
     internal static byte[] SerializeNode(JsonNode node, bool indented = true)
     {
-        var ms = new MemoryStream();
+        using var ms = new MemoryStream();
         using var utf8JsonWriter = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = indented });
         node.WriteTo(utf8JsonWriter);
         utf8JsonWriter.Flush();
@@ -300,7 +298,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 #else
 
         // Use System.Text.Json for serialization
-        var ms = new MemoryStream();
+        using var ms = new MemoryStream();
         using (var utf8JsonWriter = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
         {
             message.WriteTo(utf8JsonWriter);
@@ -337,34 +335,16 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
         return InvokeInternal(nullTerminatedBytes, utf8Json, cancellationToken);
     }
 
-    private void RequestCancellation()
+    internal bool TryRequestCancellation()
     {
         lock (_lifecycleLock)
         {
-            if (_terminating || !_handle.IsValid)
-            {
-                return;
-            }
-            var added = false;
-            try
-            {
-                _handle.DangerousAddRef(ref added);
-                if (added && _handle.IsValid)
-                {
-                    NativeMethods.imageflow_context_request_cancellation(_handle);
-                }
-            }
-            catch (ObjectDisposedException)
-            {
-                // Context was disposed concurrently while cancellation was firing; nothing to cancel.
-            }
-            finally
-            {
-                if (added)
-                {
-                    _handle.DangerousRelease();
-                }
-            }
+            if (IsDisposed) return false;
+
+            // The P/Invoke borrows the SafeHandle for the call. Dispose must acquire
+            // this same lock before it can start native termination.
+            NativeMethods.imageflow_context_request_cancellation(_handle);
+            return true;
         }
     }
 
@@ -389,7 +369,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
         if (cancellationToken.CanBeCanceled)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            registration = cancellationToken.Register(RequestCancellation);
+            registration = cancellationToken.Register(() => TryRequestCancellation());
         }
         try
         {
@@ -413,7 +393,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
                     }
 
                     AssertReady();
-                    return new ImageflowJsonResponse(new JsonResponseHandle(_handle, ptr));
+                    return new ImageflowJsonResponse(JsonResponseHandle.Create(_handle, ptr));
                 }
             }
         }
@@ -425,7 +405,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 
     public void AssertReady()
     {
-        ObjectDisposedHelper.ThrowIf(!_handle.IsValid, this);
+        ObjectDisposedHelper.ThrowIf(IsDisposed, this);
         if (HasError)
         {
             throw ImageflowException.FromContext(Handle);
@@ -691,6 +671,11 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
         }
 
         var pinned = data.Pin();
+        if (pinned.Pointer == null)
+        {
+            pinned.Dispose();
+            throw new ArgumentException("Input memory did not supply a valid pointer", nameof(data));
+        }
         AddPinnedData(pinned);
         var length = (ulong)data.Length;
 
@@ -821,69 +806,50 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
         Interlocked.Decrement(ref _refCount);
     }
 
-    public bool IsDisposed => !_handle.IsValid;
+    public bool IsDisposed => _handle.Terminating || !_handle.IsValid;
 
     public void Dispose()
     {
         lock (_lifecycleLock)
         {
-            if (_terminating || IsDisposed) return;
+            if (IsDisposed) return;
 
             if (Interlocked.Exchange(ref _refCount, 0) > 0)
             {
                 throw new InvalidOperationException("Cannot dispose a JobContext that is still in use.  ");
             }
 
-            _terminating = true;
+            _handle.Terminating = true;
         }
 
-        // Do not allocate or throw exceptions unless (disposing)
-        Exception? e = null;
+        Exception? failure = null;
         try
         {
-            e = _handle.DisposeAllowingException();
+            failure = _handle.DisposeAllowingException();
         }
         finally
         {
-            UnpinAll();
-
-            //Dispose all managed data held for context lifetime
-            if (_toDispose != null)
-            {
-                foreach (var active in _toDispose)
-                {
-                    active.Dispose();
-                }
-
-                _toDispose = null;
-            }
-
+            UnpinAll(ref failure);
             GC.SuppressFinalize(this);
-            if (e != null)
-            {
-                throw e;
-            }
         }
+        DisposeHelpers.Rethrow(failure);
     }
 
-    private void UnpinAll()
+    private void UnpinAll(ref Exception? failure)
     {
-        //Unpin
-        if (_pinnedMemory != null)
+        var pins = _pinnedMemory;
+        _pinnedMemory = null;
+        if (pins == null) return;
+        foreach (var pin in pins)
         {
-            var toDispose = _pinnedMemory;
-            _pinnedMemory = null;
-            foreach (var active in toDispose)
-            {
-                active.Dispose();
-            }
+            DisposeHelpers.TryDispose(pin, ref failure);
         }
     }
 
     ~JobContext()
     {
-        //Don't dispose managed objects; they have their own finalizers
-        // _handle specifically handles it's own disposal and finalizer
-        UnpinAll();
+        // Never propagate an exception from a caller-supplied MemoryManager on the finalizer thread.
+        Exception? ignored = null;
+        UnpinAll(ref ignored);
     }
 }

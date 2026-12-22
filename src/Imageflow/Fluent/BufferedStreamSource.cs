@@ -27,6 +27,8 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
     private readonly bool _seekToStart;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _copyGate = new(1, 1);
+    // Includes queued waiters. SemaphoreSlim.Dispose cannot race WaitAsync or Release.
+    private int _gateUsers;
     private Stream? _underlying;
     private readonly bool _disposeUnderlying;
     private bool _disposed;
@@ -45,6 +47,7 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
         {
             if (_disposed) return;
             _disposed = true;
+            if (_gateUsers == 0) _copyGate.Dispose();
 
             if (_disposeUnderlying)
             {
@@ -56,8 +59,19 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
             _copy = null;
         }
 
-        underlyingToDispose?.Dispose();
-        copyToDispose?.Dispose();
+        using (copyToDispose)
+        {
+            underlyingToDispose?.Dispose();
+        }
+    }
+
+    private void LeaveCopyGate(bool entered)
+    {
+        if (entered) _copyGate.Release();
+        lock (_sync)
+        {
+            if (--_gateUsers == 0 && _disposed) _copyGate.Dispose();
+        }
     }
 
     private bool TryGetWrittenMemoryLocked(out ReadOnlyMemory<byte> memory)
@@ -97,11 +111,14 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
             {
                 return cached;
             }
+            _gateUsers++;
         }
 
-        await _copyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var entered = false;
         try
         {
+            await _copyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entered = true;
             Stream underlying;
             lock (_sync)
             {
@@ -153,7 +170,7 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
         }
         finally
         {
-            _copyGate.Release();
+            LeaveCopyGate(entered);
         }
     }
 
@@ -170,11 +187,14 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
             {
                 return cached;
             }
+            _gateUsers++;
         }
 
-        _copyGate.Wait();
+        var entered = false;
         try
         {
+            _copyGate.Wait();
+            entered = true;
             Stream underlying;
             lock (_sync)
             {
@@ -226,7 +246,7 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
         }
         finally
         {
-            _copyGate.Release();
+            LeaveCopyGate(entered);
         }
     }
 

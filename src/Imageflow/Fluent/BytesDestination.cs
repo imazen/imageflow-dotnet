@@ -10,19 +10,19 @@ public class BytesDestination : IOutputDestination, IOutputSink, IAsyncOutputSin
 
     public void Dispose()
     {
-        if (_disposed) return;
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing || _disposed) return;
         _disposed = true;
         _m?.Dispose();
         _m = null;
     }
 
-    // CA1513 wants ObjectDisposedException.ThrowIf, but that's net7.0+ only
-#pragma warning disable CA1513
-    private void ThrowIfDisposed()
-    {
-        if (_disposed) throw new ObjectDisposedException(nameof(BytesDestination));
-    }
-#pragma warning restore CA1513
+    private void ThrowIfDisposed() => ObjectDisposedHelper.ThrowIf(_disposed, this);
 
     public Task RequestCapacityAsync(int bytes)
     {
@@ -119,12 +119,11 @@ public class BytesDestination : IOutputDestination, IOutputSink, IAsyncOutputSin
 
         return _m.WriteMemoryAsync(data, cancellationToken);
     }
-    public void Finished()
-    {
-        _m?.Flush(); // Redundant for MemoryStream.
-    }
+    public void Finished() => Flush();
+
     public void Flush()
     {
+        ThrowIfDisposed();
         _m?.Flush(); // Redundant for MemoryStream.
     }
 

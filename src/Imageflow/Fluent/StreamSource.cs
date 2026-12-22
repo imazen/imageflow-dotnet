@@ -1,6 +1,6 @@
-using Imageflow.Internal.Helpers;
+using System.Runtime.InteropServices;
 
-using Microsoft.IO;
+using Imageflow.Internal.Helpers;
 
 namespace Imageflow.Fluent;
 
@@ -10,20 +10,26 @@ namespace Imageflow.Fluent;
 [Obsolete("Use BufferedStreamSource.UseStreamRemainderAndDispose() or BufferedStreamSource.BorrowStreamRemainder() instead")]
 public class StreamSource(Stream underlying, bool disposeUnderlying) : IBytesSource
 {
-    private static readonly RecyclableMemoryStreamManager _mgr
-        = new();
-    private RecyclableMemoryStream? _copy;
+    private IAsyncMemorySource? _copy;
     private Stream? _underlying = underlying;
 
     public void Dispose()
     {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing || _underlying == null) return;
+        var stream = _underlying;
+        _underlying = null;
+        using var copy = _copy;
+        _copy = null;
         if (disposeUnderlying)
         {
-            _underlying?.Dispose();
+            stream.Dispose();
         }
-
-        _underlying = null;
-        _copy?.Dispose();
     }
 
     /// <summary>
@@ -35,31 +41,16 @@ public class StreamSource(Stream underlying, bool disposeUnderlying) : IBytesSou
     public async Task<ArraySegment<byte>> GetBytesAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedHelper.ThrowIf(_underlying == null, this);
-        if (_copy != null)
-        {
-            return new ArraySegment<byte>(_copy.GetBuffer(), 0,
-                (int)_copy.Length);
-        }
-        var length = _underlying.CanSeek ? _underlying.Length : 0;
-        if (length >= int.MaxValue)
-        {
-            throw new OverflowException("Streams cannot exceed 2GB");
-        }
-
         if (_underlying is MemoryStream underlyingMemoryStream &&
             underlyingMemoryStream.TryGetBufferSliceAllWrittenData(out var underlyingBuffer))
         {
             return underlyingBuffer;
         }
 
-        if (_copy == null)
-        {
-            _copy = new RecyclableMemoryStream(_mgr, "StreamSource: IBytesSource", length);
-            await _underlying.CopyToAsync(_copy, 81920, cancellationToken).ConfigureAwait(false);
-        }
-
-        return new ArraySegment<byte>(_copy.GetBuffer(), 0,
-            (int)_copy.Length);
+        // Use the same partial-read recovery and pooled-buffer lifetime as the modern API.
+        _copy ??= BufferedStreamSource.BorrowStreamRemainder(_underlying);
+        var memory = await _copy.BorrowReadOnlyMemoryAsync(cancellationToken).ConfigureAwait(false);
+        return MemoryMarshal.TryGetArray(memory, out var segment) ? segment : new ArraySegment<byte>(memory.ToArray());
     }
 
     internal bool AsyncPreferred => _copy != null && _underlying is not MemoryStream && _underlying is not UnmanagedMemoryStream;

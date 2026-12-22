@@ -28,6 +28,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>AnyCPU;x64;x86</Platforms>
     <PackageIcon>icon.png</PackageIcon>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
     <EnableTrimAnalyzer Condition="'$(SdkMajorVersion)' &gt;= '8'">true</EnableTrimAnalyzer>
     <IsAotCompatible Condition="'$(SdkMajorVersion)' &gt;= '8'">true</IsAotCompatible>
     <IsTrimmable Condition="'$(SdkMajorVersion)' &gt;= '8'">true</IsTrimmable>

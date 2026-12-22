@@ -8,6 +8,7 @@ public sealed class MemorySource : IAsyncMemorySource, IMemorySource
 {
     private readonly ReadOnlyMemory<byte>? _borrowedMemory;
     private readonly IMemoryOwner<byte>? _ownedMemory;
+    private bool _disposed;
 
     public static IAsyncMemorySource TakeOwnership(IMemoryOwner<byte> ownedMemory, MemoryLifetimePromise promise)
     {
@@ -87,16 +88,19 @@ public sealed class MemorySource : IAsyncMemorySource, IMemorySource
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _ownedMemory?.Dispose();
     }
 
     public ValueTask<ReadOnlyMemory<byte>> BorrowReadOnlyMemoryAsync(CancellationToken cancellationToken)
     {
-        return new ValueTask<ReadOnlyMemory<byte>>(_borrowedMemory ?? _ownedMemory!.Memory);
+        return new ValueTask<ReadOnlyMemory<byte>>(BorrowReadOnlyMemory());
     }
 
     public ReadOnlyMemory<byte> BorrowReadOnlyMemory()
     {
+        ObjectDisposedHelper.ThrowIf(_disposed, this);
         return _borrowedMemory ?? _ownedMemory!.Memory;
     }
 

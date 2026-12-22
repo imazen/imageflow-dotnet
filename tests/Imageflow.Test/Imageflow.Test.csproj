@@ -26,11 +26,6 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <Platforms>AnyCPU;x64;x86</Platforms>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|AnyCPU'">
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <PropertyGroup>
@@ -69,6 +64,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="imageflow_abi_3_1.h" LogicalName="imageflow_abi_3_1.h" />
     <ProjectReference Include="..\..\src\Imageflow.AllPlatforms\Imageflow.AllPlatforms.csproj" />
     <ProjectReference Include="..\..\src\Imageflow\Imageflow.Net.csproj" />
   </ItemGroup>

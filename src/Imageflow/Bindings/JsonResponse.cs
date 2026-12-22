@@ -79,6 +79,7 @@ internal sealed class ImageflowJsonResponse : IJsonResponseProvider, IAssertRead
 {
     private readonly JsonResponseHandle _handle;
     private int? _statusCode;
+    private bool _disposed;
 
     private JsonResponseHandle Handle
     {
@@ -99,7 +100,7 @@ internal sealed class ImageflowJsonResponse : IJsonResponseProvider, IAssertRead
     public void AssertReady()
     {
         _handle.ParentContext.AssertReady();
-        ObjectDisposedHelper.ThrowIf(!_handle.IsValid, this);
+        ObjectDisposedHelper.ThrowIf(IsDisposed, this);
     }
 
     private void Read(out int statusCode, out IntPtr utf8Buffer, out UIntPtr bufferSize)
@@ -154,10 +155,12 @@ internal sealed class ImageflowJsonResponse : IJsonResponseProvider, IAssertRead
         return SafeHandleMemoryManager.BorrowFromHandle(_handle, utf8Buffer, (uint)bufferSize);
     }
 
-    public bool IsDisposed => !_handle.IsValid;
+    public bool IsDisposed => _disposed || !_handle.IsValid;
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _handle.Dispose();
     }
 
@@ -167,7 +170,14 @@ internal sealed class ImageflowJsonResponse : IJsonResponseProvider, IAssertRead
         return statusCode;
     }
 
-    public int ImageflowErrorCode => _statusCode ??= GetStatusCode();
+    public int ImageflowErrorCode
+    {
+        get
+        {
+            AssertReady();
+            return _statusCode ??= GetStatusCode();
+        }
+    }
     public string CopyString()
     {
         return BorrowBytes().Utf8ToString();

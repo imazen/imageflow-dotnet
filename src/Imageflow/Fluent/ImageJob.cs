@@ -21,6 +21,7 @@ public class ImageJob : IDisposable
 
     internal void AddInput(int ioId, IAsyncMemorySource source)
     {
+        AssertReady();
         if (_inputs.ContainsKey(ioId) || _outputs.ContainsKey(ioId))
         {
             throw new ArgumentException($"ioId {ioId} has already been assigned", nameof(ioId));
@@ -31,6 +32,7 @@ public class ImageJob : IDisposable
 
     internal void AddOutput(int ioId, IOutputDestination destination)
     {
+        AssertReady();
         if (_inputs.ContainsKey(ioId) || _outputs.ContainsKey(ioId))
         {
             throw new ArgumentException($"ioId {ioId} has already been assigned", nameof(ioId));
@@ -171,7 +173,7 @@ public class ImageJob : IDisposable
     }
 
     public BuildEndpoint BuildCommandString(byte[] source, IOutputDestination dest, string commandString) =>
-        BuildCommandString(new MemorySource(source), dest, commandString);
+        BuildCommandString(new MemorySource(source), null, dest, null, commandString, null);
 
     /// <summary>
     /// Modify the input image (source) with the given command string and watermarks and encode to the (dest)
@@ -185,7 +187,7 @@ public class ImageJob : IDisposable
         BuildCommandString(source, null, dest, null, commandString);
 
     public BuildEndpoint BuildCommandString(string sourcePath, string destPath, string commandString) =>
-        BuildCommandString(FileSource.FromPath(sourcePath), FileDestination.ToPath(destPath), commandString);
+        BuildCommandString(sourcePath, destPath, commandString, null);
 
     public BuildEndpoint BuildCommandString(string sourcePath, string destPath, string commandString,
         ICollection<InputWatermark>? watermarks) => BuildCommandString(FileSource.FromPath(sourcePath),
@@ -258,26 +260,29 @@ public class ImageJob : IDisposable
     /// Complete the job and set execution options
     /// </summary>
     /// <returns></returns>
-    public FinishJobBuilder Finish() => new FinishJobBuilder(this, default);
+    public FinishJobBuilder Finish()
+    {
+        AssertReady();
+        return new FinishJobBuilder(this, default);
+    }
 
     [Obsolete("Use .Finish().InProcessAsync()")]
-    public Task<BuildJobResult> FinishAsync() => Finish().InProcessAsync();
+    public Task<BuildJobResult> FinishAsync() => FinishAsync(default);
 
     [Obsolete("Use .Finish().SetCancellationToken(t).InProcessAsync()")]
     public Task<BuildJobResult> FinishAsync(CancellationToken cancellationToken)
-        => Finish().SetCancellationToken(cancellationToken).InProcessAsync();
+        => FinishAsync(new JobExecutionOptions(), null, cancellationToken);
 
     [Obsolete(
         "Use .Finish().SetCancellationToken(cancellationToken).InSubprocessAsync(imageflowToolPath, outputBufferCapacity)")]
     public Task<BuildJobResult> FinishInSubprocessAsync(CancellationToken cancellationToken,
         string imageflowToolPath, long? outputBufferCapacity = null) =>
-        Finish().SetCancellationToken(cancellationToken)
-            .InSubprocessAsync(imageflowToolPath, outputBufferCapacity);
+        FinishInSubprocessAsync(null, imageflowToolPath, outputBufferCapacity, cancellationToken);
 
     [Obsolete("Use .Finish().SetCancellationToken(cancellationToken).WriteJsonJobAndInputs(deleteFilesOnDispose)")]
     public Task<IPreparedFilesystemJob> WriteJsonJobAndInputs(CancellationToken cancellationToken,
         bool deleteFilesOnDispose)
-        => Finish().SetCancellationToken(cancellationToken).WriteJsonJobAndInputs(deleteFilesOnDispose);
+        => WriteJsonJobAndInputs(cancellationToken, null, deleteFilesOnDispose);
 
     [Obsolete("Use .Finish().SetCancellationToken(cancellationToken).InProcessAndDisposeAsync()")]
     public Task<BuildJobResult> FinishAndDisposeAsync(CancellationToken cancellationToken)
@@ -301,6 +306,7 @@ public class ImageJob : IDisposable
     internal async Task<BuildJobResult> FinishAsync(JobExecutionOptions executionOptions,
         SecurityOptions? securityOptions, CancellationToken cancellationToken)
     {
+        AssertReady();
         // We dispose in disposing all the IMemorySources
         var asyncInputs = new List<KeyValuePair<int, IAsyncMemorySource>>();
         var syncInputMemory = new List<KeyValuePair<int, ReadOnlyMemory<byte>>>();
@@ -413,18 +419,21 @@ public class ImageJob : IDisposable
 
         public void Dispose()
         {
+            Exception? failure = null;
             foreach (var d in Cleanup)
             {
-                d.Dispose();
+                DisposeHelpers.TryDispose(d, ref failure);
             }
 
             Cleanup.Clear();
+            DisposeHelpers.Rethrow(failure);
         }
     }
 
     private async Task<SubprocessFilesystemJob> PrepareForSubprocessAsync(CancellationToken cancellationToken,
         SecurityOptions? securityOptions, bool cleanupFiles, long? outputBufferCapacity = null)
     {
+        AssertReady();
         var job = new SubprocessFilesystemJob(cleanupFiles ? SystemTempProvider() : TemporaryFile.CreateProvider());
         try
         {
@@ -433,7 +442,11 @@ public class ImageJob : IDisposable
                 var bytes = await pair.Value.BorrowReadOnlyMemoryAsync(cancellationToken).ConfigureAwait(false);
 
                 var file = job.Provider.Create(cleanupFiles, bytes.Length);
-                job.Cleanup.Add(file);
+                // Input borrows can complete on different threads.
+                lock (job.Cleanup)
+                {
+                    job.Cleanup.Add(file);
+                }
                 return (io_id: pair.Key, direction: "in",
                     io: new JsonObject { { "file", file.Path } },
                     bytes, bytes.Length, File: file);
@@ -520,6 +533,7 @@ public class ImageJob : IDisposable
         string? imageflowToolPath, long? outputBufferCapacity = null,
         CancellationToken cancellationToken = default(CancellationToken))
     {
+        AssertReady();
         // Raises exception if missing
         if (imageflowToolPath == null)
         {
@@ -544,10 +558,8 @@ public class ImageJob : IDisposable
                     job.JsonPath);
             }
 
-            using var results = await ProcessEx.RunAsync(startInfo, cancellationToken).ConfigureAwait(false);
-
-            using var output = results.GetBufferedOutputStream();
-            var errors = results.GetStandardErrorString();
+            var results = await ProcessEx.RunAsync(startInfo, cancellationToken).ConfigureAwait(false);
+            var errors = results.StandardError;
 
             if (results.ExitCode != 0)
             {
@@ -573,8 +585,9 @@ public class ImageJob : IDisposable
 
             await job.CopyOutputsToDestinations(cancellationToken).ConfigureAwait(false);
 
-            var outputMemory = output.GetWrittenMemory().ToArray();
-            return BuildJobResult.From(new MemoryJsonResponse(results.ExitCode, outputMemory), _outputs);
+            var outputMemory = Encoding.UTF8.GetBytes(results.StandardOutput);
+            using var response = new MemoryJsonResponse(results.ExitCode, outputMemory);
+            return BuildJobResult.From(response, _outputs);
         }
     }
 
@@ -682,23 +695,21 @@ public class ImageJob : IDisposable
             return;
         }
 
-        if (disposing)
-        {
-            foreach (var v in _inputs.Values)
-            {
-                v.Dispose();
-            }
-
-            _inputs.Clear();
-            foreach (var v in _outputs.Values)
-            {
-                v.Dispose();
-            }
-
-            _outputs.Clear();
-        }
-
         _disposed = true;
+        if (!disposing) return;
+
+        Exception? failure = null;
+        foreach (var input in _inputs.Values)
+        {
+            DisposeHelpers.TryDispose(input, ref failure);
+        }
+        _inputs.Clear();
+        foreach (var output in _outputs.Values)
+        {
+            DisposeHelpers.TryDispose(output, ref failure);
+        }
+        _outputs.Clear();
+        DisposeHelpers.Rethrow(failure);
     }
 
     public int GenerateIoId() => _inputs.Keys.Concat(_outputs.Keys).DefaultIfEmpty(-1).Max() + 1;

@@ -2,51 +2,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
-using Microsoft.IO;
-
 namespace Imageflow.IO;
 
-internal sealed
-    class ProcessResults : IDisposable
-{
-    public ProcessResults(Process process, string[] standardOutput, string[] standardError)
-    {
-        Process = process;
-        ExitCode = process.ExitCode;
-        StandardOutput = standardOutput;
-        StandardError = standardError;
-    }
-
-    public Process Process { get; }
-    public int ExitCode { get; }
-    public string[] StandardOutput { get; }
-    public string[] StandardError { get; }
-    public void Dispose() { Process.Dispose(); }
-
-    public MemoryStream GetBufferedOutputStream() => GetStreamForStrings(StandardOutput);
-    public MemoryStream GetBufferedErrorStream() => GetStreamForStrings(StandardError);
-
-    public string GetStandardOutputString() => string.Join("", StandardOutput);
-    public string GetStandardErrorString() => string.Join("", StandardError);
-
-    private static readonly RecyclableMemoryStreamManager Mgr = new RecyclableMemoryStreamManager();
-    static MemoryStream GetStreamForStrings(string[] strings)
-    {
-        // Initial alloc is optimized for ascii
-        var stream = Mgr.GetStream("stdout bytes", strings.Sum(s => s.Length));
-        var utf8NoBom = new UTF8Encoding(false);
-        using (var streamWriter = new StreamWriter(stream, utf8NoBom, 4096, true))
-        {
-            foreach (var str in strings)
-            {
-                streamWriter.Write(str);
-            }
-            streamWriter.Flush();
-        }
-        stream.Seek(0, SeekOrigin.Begin);
-        return stream;
-    }
-}
+internal sealed record ProcessResults(int ExitCode, string StandardOutput, string StandardError);
 
 internal static class ProcessEx
 {
@@ -82,46 +40,26 @@ internal static class ProcessEx
         processStartInfo.RedirectStandardOutput = true;
         processStartInfo.RedirectStandardError = true;
 
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var standardOutput = new List<string>();
-        var standardError = new List<string>();
-
-        var process = new Process
+        using var process = new Process
         {
             StartInfo = processStartInfo,
             EnableRaisingEvents = true
         };
-
-        var standardOutputResults = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stdout = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stderr = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new StringBuilder();
+        var errors = new StringBuilder();
+        process.Exited += (_, _) => exited.TrySetResult(true);
         process.OutputDataReceived += (_, args) =>
         {
-            if (args.Data != null)
-            {
-                standardOutput.Add(args.Data);
-            }
-            else
-            {
-                standardOutputResults.TrySetResult(standardOutput.ToArray());
-            }
+            if (args.Data == null) stdout.TrySetResult(true);
+            else output.Append(args.Data);
         };
-
-        var standardErrorResults = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         process.ErrorDataReceived += (_, args) =>
         {
-            if (args.Data != null)
-            {
-                standardError.Add(args.Data);
-            }
-            else
-            {
-                standardErrorResults.TrySetResult(standardError.ToArray());
-            }
-        };
-
-        process.Exited += (_, args) =>
-        {
-            tcs.TrySetResult(true);
+            if (args.Data == null) stderr.TrySetResult(true);
+            else errors.Append(args.Data);
         };
 
         var started = false;
@@ -136,20 +74,8 @@ internal static class ProcessEx
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
 
-            using (cancellationToken.Register(
-                callback: () =>
-                {
-                    tcs.TrySetCanceled(cancellationToken);
-                    standardOutputResults.TrySetCanceled(cancellationToken);
-                    standardErrorResults.TrySetCanceled(cancellationToken);
-                    TryKillProcess(process);
-                }))
-            {
-                await tcs.Task.ConfigureAwait(false);
-                var stdout = await standardOutputResults.Task.ConfigureAwait(false);
-                var stderr = await standardErrorResults.Task.ConfigureAwait(false);
-                return new ProcessResults(process, stdout, stderr);
-            }
+            await WaitForExitAndDrainAsync(exited.Task, stdout.Task, stderr.Task, cancellationToken).ConfigureAwait(false);
+            return new ProcessResults(process.ExitCode, output.ToString(), errors.ToString());
         }
         catch
         {
@@ -163,8 +89,22 @@ internal static class ProcessEx
                 catch (InvalidOperationException) { }
                 catch (Win32Exception) { }
             }
-            process.Dispose();
             throw;
         }
+    }
+
+    internal static async Task WaitForExitAndDrainAsync(Task exited, Task stdout, Task stderr, CancellationToken token)
+    {
+        // Exit and the two EOF events can arrive in any order. Registering after Start
+        // also observes cancellation during startup. Only the owning catch block kills.
+        var drained = Task.WhenAll(exited, stdout, stderr);
+        if (token.CanBeCanceled)
+        {
+            var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = token.Register(() => canceled.TrySetResult(true));
+            await Task.WhenAny(drained, canceled.Task).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+        }
+        await drained.ConfigureAwait(false);
     }
 }
