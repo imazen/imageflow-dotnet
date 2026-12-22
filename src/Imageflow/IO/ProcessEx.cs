@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -59,8 +60,23 @@ internal static class ProcessEx
     public static Task<ProcessResults> RunAsync(ProcessStartInfo processStartInfo)
         => RunAsync(processStartInfo, CancellationToken.None);
 
+    private static void TryKillProcess(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill();
+            }
+        }
+        catch (InvalidOperationException) { }
+        catch (Win32Exception) { }
+    }
+
     public static async Task<ProcessResults> RunAsync(ProcessStartInfo processStartInfo, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // force some settings in the start info so we can capture the output
         processStartInfo.UseShellExecute = false;
         processStartInfo.RedirectStandardOutput = true;
@@ -108,32 +124,27 @@ internal static class ProcessEx
             tcs.TrySetResult(true);
         };
 
+        var started = false;
         try
         {
+            if (process.Start() == false)
+            {
+                throw new InvalidOperationException("Failed to start process");
+            }
+            started = true;
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+
             using (cancellationToken.Register(
                 callback: () =>
                 {
                     tcs.TrySetCanceled(cancellationToken);
-                    try
-                    {
-                        if (!process.HasExited)
-                        {
-                            process.Kill();
-                        }
-                    }
-                    catch (InvalidOperationException) { }
+                    standardOutputResults.TrySetCanceled(cancellationToken);
+                    standardErrorResults.TrySetCanceled(cancellationToken);
+                    TryKillProcess(process);
                 }))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                if (process.Start() == false)
-                {
-                    throw new InvalidOperationException("Failed to start process");
-                }
-
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-
                 await tcs.Task.ConfigureAwait(false);
                 var stdout = await standardOutputResults.Task.ConfigureAwait(false);
                 var stderr = await standardErrorResults.Task.ConfigureAwait(false);
@@ -142,6 +153,16 @@ internal static class ProcessEx
         }
         catch
         {
+            if (started)
+            {
+                TryKillProcess(process);
+                try
+                {
+                    process.WaitForExit(1000);
+                }
+                catch (InvalidOperationException) { }
+                catch (Win32Exception) { }
+            }
             process.Dispose();
             throw;
         }

@@ -56,7 +56,7 @@ public class TestMemorySafety
     public void JsonResponseRead_NativeWritesPastAFourByteStatusSlot()
     {
         using var context = new JobContext();
-        var response = (ImageflowJsonResponse)context.Invoke("v0.1/get_version_info");
+        using var response = (ImageflowJsonResponse)context.Invoke("v0.1/get_version_info");
         var handle = (JsonResponseHandle)typeof(ImageflowJsonResponse)
             .GetField("_handle", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(response)!;
 

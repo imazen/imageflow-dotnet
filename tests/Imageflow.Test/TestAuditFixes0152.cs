@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Imageflow.Bindings;
 using Imageflow.Fluent;
 using Imageflow.Internal.Helpers;
@@ -99,6 +100,35 @@ public class TestAuditFixes0152
     }
 
     [Fact]
+    public void SafeHandleMemoryManager_PinRetainsHandleOwnershipUntilUnpin()
+    {
+        using var handle = new TrackingSafeHandle();
+        var unmanaged = Marshal.AllocHGlobal(16);
+        try
+        {
+            var manager = SafeHandleMemoryManager.BorrowFromHandle(handle, unmanaged, 16);
+            var pin = manager.Pin();
+
+            // Disposing the manager and the handle while pinned must NOT release the native handle yet.
+            ((IDisposable)manager).Dispose();
+            handle.Dispose();
+            Assert.False(handle.Released);
+
+            // Further GetSpan/Pin after Dispose must throw ObjectDisposedException.
+            Assert.Throws<ObjectDisposedException>(() => _ = manager.GetSpan().Length);
+            Assert.Throws<ObjectDisposedException>(() => manager.Pin());
+
+            // Unpinning releases the retained reference and frees the underlying handle.
+            pin.Dispose();
+            Assert.True(handle.Released);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(unmanaged);
+        }
+    }
+
+    [Fact]
     public void JobContext_RequestCancellation_AfterDispose_DoesNotThrow()
     {
         var ctx = new JobContext();
@@ -112,13 +142,55 @@ public class TestAuditFixes0152
     }
 
     [Fact]
-    public void JobContext_AddInputBytes_EmptyArrayOffsetZeroCountZero_DoesNotThrowArgumentOutOfRange()
+    public async Task JobContext_ConcurrentCancellationAndDispose_Stress()
+    {
+        var requestCancel = typeof(JobContext).GetMethod("RequestCancellation",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        for (var i = 0; i < 150; i++)
+        {
+            var ctx = new JobContext();
+            using var gate = new ManualResetEventSlim(false);
+
+            var t1 = Task.Run(() =>
+            {
+                gate.Wait();
+                requestCancel.Invoke(ctx, null);
+            });
+            var t2 = Task.Run(() =>
+            {
+                gate.Wait();
+                ctx.Dispose();
+            });
+
+            gate.Set();
+            await Task.WhenAll(t1, t2);
+        }
+    }
+
+    [Fact]
+    public void JobContext_EmptyInput_RejectedBeforeNative_ContextRemainsHealthy()
     {
         using var ctx = new JobContext();
-        // Should pass bounds validation (native side may accept or reject 0-byte input,
-        // but managed bounds check must not throw ArgumentOutOfRangeException).
-        var ex = Record.Exception(() => ctx.AddInputBytes(0, Array.Empty<byte>(), 0, 0));
-        Assert.IsNotType<ArgumentOutOfRangeException>(ex);
+
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytes(0, Array.Empty<byte>(), 0, 0));
+        Assert.False(ctx.HasError);
+
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytes(0, ReadOnlySpan<byte>.Empty));
+        Assert.False(ctx.HasError);
+
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytesPinned(0, Array.Empty<byte>(), 0, 0));
+        Assert.False(ctx.HasError);
+
+        Assert.Throws<ArgumentException>(() => ctx.AddInputBytesPinned(0, ReadOnlyMemory<byte>.Empty,
+            MemoryLifetimePromise.MemoryValidUntilAfterJobDisposed));
+        Assert.False(ctx.HasError);
+
+        // Context is still usable for real data after rejected empty calls.
+        ctx.AddInputBytes(0, TinyPng);
+        var info = ctx.GetImageInfo(0);
+        Assert.Equal(1, info.ImageWidth);
+        Assert.Equal(1, info.ImageHeight);
     }
 
     [Fact]
@@ -138,6 +210,52 @@ public class TestAuditFixes0152
         await builder.InProcessAndDisposeAsync();
 
         Assert.Throws<ObjectDisposedException>(() => cts.Cancel());
+    }
+
+    [Fact]
+    public async Task FinishJobBuilder_InProcessAndDisposeAsync_DisposesTimeoutCts_WhenJobDisposeThrows()
+    {
+        var throwingStream = new ThrowingDisposeMemoryStream(TinyPng);
+        var job = new ImageJob();
+        var builder = job.Decode(throwingStream, disposeStream: true)
+            .ConstrainWithin(1, 1)
+            .EncodeToBytes(new GifEncoder())
+            .Finish()
+            .WithCancellationTimeout(60_000);
+
+        var field = typeof(FinishJobBuilder).GetField("_tokenSource",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var cts = (CancellationTokenSource)field.GetValue(builder)!;
+
+        await Assert.ThrowsAsync<IOException>(() => builder.InProcessAndDisposeAsync());
+        Assert.Throws<ObjectDisposedException>(() => cts.Cancel());
+    }
+
+    [Fact]
+    public async Task FileDestination_LargeExpectedSizeHint_DoesNotOverallocateBuffer()
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"imageflow-hint-test-{Guid.NewGuid():N}.bin");
+        try
+        {
+            using (var dest = FileDestination.ToPath(tempPath))
+            {
+                dest.SetHints(new OutputSinkHints(
+                    ExpectedSize: 3L * 1024 * 1024 * 1024, // 3 GiB hint must not allocate a 2 GiB managed buffer
+                    MultipleWritesExpected: false,
+                    Asynchronous: true));
+                await dest.FastWriteAsync(TinyPng, CancellationToken.None);
+                await dest.FinishedAsync(CancellationToken.None);
+            }
+
+            Assert.Equal(TinyPng, File.ReadAllBytes(tempPath));
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
     }
 
     [Fact]
@@ -166,22 +284,188 @@ public class TestAuditFixes0152
     }
 
     [Fact]
-    public async Task BufferedStreamSource_CancelledCopy_DoesNotLeavePartialBuffer()
+    public async Task BufferedStreamSource_CancelledAfterPartialRead_SeekableRestoresPosition()
     {
+        var data = new byte[] { 10, 20, 30, 40, 50, 60 };
         using var cts = new CancellationTokenSource();
-        using var failing = new CancellingStream(cts);
-        using var source = BufferedStreamSource.BorrowStreamRemainder(failing);
+        using var stream = new PartialCancelStream(data, canSeek: true, cancelAfterFirstChunk: cts);
+        stream.Position = 1; // Remainder is [20, 30, 40, 50, 60]
+
+        using var source = BufferedStreamSource.BorrowStreamRemainder(stream);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => source.BorrowReadOnlyMemoryAsync(cts.Token).AsTask());
+
+        Assert.Equal(1, stream.Position);
+
+        var recovered = await source.BorrowReadOnlyMemoryAsync(CancellationToken.None);
+        Assert.Equal(new byte[] { 20, 30, 40, 50, 60 }, recovered.ToArray());
+    }
+
+    [Fact]
+    public async Task BufferedStreamSource_CancelledAfterPartialRead_NonSeekableFailsInsteadOfTruncating()
+    {
+        var data = new byte[] { 10, 20, 30, 40, 50, 60 };
+        using var cts = new CancellationTokenSource();
+        using var stream = new PartialCancelStream(data, canSeek: false, cancelAfterFirstChunk: cts);
+
+        using var source = BufferedStreamSource.BorrowStreamRemainder(stream);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => source.BorrowReadOnlyMemoryAsync(cts.Token).AsTask());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask());
+    }
+
+    [Fact]
+    public async Task BufferedStreamSource_ConcurrentBorrows_CopyOnceAndShareResult()
+    {
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stream = new GatedNonSeekableStream(TinyPng, release.Task);
+        using var source = BufferedStreamSource.BorrowStreamRemainder(stream);
+
+        var t1 = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
+        var t2 = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
+
+        await stream.EnteredFirstRead.ConfigureAwait(true);
+        release.SetResult(true);
+
+        var results = await Task.WhenAll(t1, t2).ConfigureAwait(true);
+        Assert.Equal(1, stream.CopyStarts);
+        Assert.Equal(TinyPng, results[0].ToArray());
+        Assert.Equal(TinyPng, results[1].ToArray());
+    }
+
+    [Fact]
+    public async Task BufferedStreamSource_DisposedDuringCopy_DoesNotLeakCopy()
+    {
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stream = new GatedNonSeekableStream(TinyPng, release.Task);
+        var source = BufferedStreamSource.BorrowStreamRemainder(stream);
+
+        var borrowTask = source.BorrowReadOnlyMemoryAsync(CancellationToken.None).AsTask();
+        await stream.EnteredFirstRead.ConfigureAwait(true);
+
+        source.Dispose();
+        release.SetResult(true);
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => borrowTask).ConfigureAwait(true);
 
         var copyField = typeof(BufferedStreamSource).GetField("_copy",
             BindingFlags.NonPublic | BindingFlags.Instance)!;
         Assert.Null(copyField.GetValue(source));
     }
 
-    private sealed class CancellingStream(CancellationTokenSource cts) : Stream
+    [Fact]
+    public async Task ImageJob_CanvasOnly_WriteJsonJobAndInputs_Succeeds()
     {
+        using var job = new ImageJob();
+        using var prepared = await job.CreateCanvasBgra32(2, 2, AnyColor.Black)
+            .EncodeToBytes(new GifEncoder())
+            .Finish()
+            .WriteJsonJobAndInputs(deleteFilesOnDispose: true);
+
+        Assert.True(File.Exists(prepared.JsonPath));
+    }
+
+    private sealed class TrackingSafeHandle : SafeHandle
+    {
+        public bool Released { get; private set; }
+        public TrackingSafeHandle() : base(IntPtr.Zero, ownsHandle: true) => SetHandle(new IntPtr(1));
+        public override bool IsInvalid => handle == IntPtr.Zero;
+        protected override bool ReleaseHandle()
+        {
+            Released = true;
+            return true;
+        }
+    }
+
+    private sealed class ThrowingDisposeMemoryStream(byte[] data) : MemoryStream(data)
+    {
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                throw new IOException("simulated close failure");
+            }
+        }
+    }
+
+    private sealed class PartialCancelStream(byte[] data, bool canSeek, CancellationTokenSource cancelAfterFirstChunk) : Stream
+    {
+        private int _pos;
+        private bool _canceledOnce;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => canSeek;
+        public override bool CanWrite => false;
+        public override long Length => canSeek ? data.Length : throw new NotSupportedException();
+        public override long Position
+        {
+            get => canSeek ? _pos : throw new NotSupportedException();
+            set
+            {
+                if (!canSeek) throw new NotSupportedException();
+                _pos = (int)value;
+            }
+        }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(ReadChunk(buffer.AsSpan(offset, count), cancellationToken));
+        }
+#if NETCOREAPP
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            return new ValueTask<int>(ReadChunk(buffer.Span, cancellationToken));
+        }
+#endif
+        private int ReadChunk(Span<byte> dest, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_pos >= data.Length) return 0;
+
+            if (!_canceledOnce)
+            {
+                _canceledOnce = true;
+                var n = Math.Min(2, Math.Min(dest.Length, data.Length - _pos));
+                data.AsSpan(_pos, n).CopyTo(dest);
+                _pos += n;
+                cancelAfterFirstChunk.Cancel();
+                return n;
+            }
+
+            var rem = Math.Min(dest.Length, data.Length - _pos);
+            data.AsSpan(_pos, rem).CopyTo(dest);
+            _pos += rem;
+            return rem;
+        }
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            if (!canSeek) throw new NotSupportedException();
+            _pos = origin switch
+            {
+                SeekOrigin.Begin => (int)offset,
+                SeekOrigin.Current => _pos + (int)offset,
+                SeekOrigin.End => data.Length + (int)offset,
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+            return _pos;
+        }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class GatedNonSeekableStream(byte[] data, Task gate) : Stream
+    {
+        private readonly TaskCompletionSource<bool> _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _pos;
+        public int CopyStarts;
+        public Task EnteredFirstRead => _entered.Task;
+
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
@@ -189,18 +473,34 @@ public class TestAuditFixes0152
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override void Flush() { }
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
-            cts.Cancel();
-            cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(0);
+            if (_pos == 0)
+            {
+                Interlocked.Increment(ref CopyStarts);
+                _entered.TrySetResult(true);
+                await gate.ConfigureAwait(false);
+            }
+            if (_pos >= data.Length) return 0;
+            var n = Math.Min(count, data.Length - _pos);
+            Buffer.BlockCopy(data, _pos, buffer, offset, n);
+            _pos += n;
+            return n;
         }
 #if NETCOREAPP
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            cts.Cancel();
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<int>(0);
+            if (_pos == 0)
+            {
+                Interlocked.Increment(ref CopyStarts);
+                _entered.TrySetResult(true);
+                await gate.ConfigureAwait(false);
+            }
+            if (_pos >= data.Length) return 0;
+            var n = Math.Min(buffer.Length, data.Length - _pos);
+            data.AsSpan(_pos, n).CopyTo(buffer.Span);
+            _pos += n;
+            return n;
         }
 #endif
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();

@@ -177,12 +177,9 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
         var fileOptions = asynchronous ? FileOptions.Asynchronous : FileOptions.None;
         if (UseWriteThrough) fileOptions |= FileOptions.WriteThrough;
 
-        int bufferSize = 80 * 1024;
-        if (_writeHints?.MultipleWritesExpected == false)
-        {
-            bufferSize = 1;
-        }
-        bufferSize = Math.Max(bufferSize, (int)Math.Min(_writeHints?.ExpectedSize ?? 0, int.MaxValue));
+        int bufferSize = _writeHints.MultipleWritesExpected == false
+            ? 1
+            : 80 * 1024;
 
         var fileShare = _options.ShareReadAccess ? FileShare.Read : FileShare.None;
 

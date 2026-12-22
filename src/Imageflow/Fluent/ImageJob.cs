@@ -439,7 +439,7 @@ public class ImageJob : IDisposable
                     bytes, bytes.Length, File: file);
             })).ConfigureAwait(false)).ToArray();
 
-            var outputCapacity = outputBufferCapacity ?? inputFiles.Max(v => v.Length) * 2;
+            var outputCapacity = outputBufferCapacity ?? (inputFiles.Length > 0 ? inputFiles.Max(v => v.Length) * 2 : 0);
             var outputFiles = _outputs.Select(pair =>
             {
                 var file = job.Provider.Create(cleanupFiles, outputCapacity);

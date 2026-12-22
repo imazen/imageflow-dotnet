@@ -25,9 +25,12 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
     }
 
     private readonly bool _seekToStart;
+    private readonly object _sync = new();
+    private readonly SemaphoreSlim _copyGate = new(1, 1);
     private Stream? _underlying;
     private readonly bool _disposeUnderlying;
     private bool _disposed;
+    private bool _copyFailed;
 
     private static readonly RecyclableMemoryStreamManager Mgr
         = new();
@@ -36,22 +39,28 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        if (_disposeUnderlying)
+        Stream? underlyingToDispose = null;
+        RecyclableMemoryStream? copyToDispose;
+        lock (_sync)
         {
-            _underlying?.Dispose();
+            if (_disposed) return;
+            _disposed = true;
+
+            if (_disposeUnderlying)
+            {
+                underlyingToDispose = _underlying;
+            }
+            _underlying = null;
+
+            copyToDispose = _copy;
+            _copy = null;
         }
-        _underlying = null;
 
-        _copy?.Dispose();
-        _copy = null;
-
+        underlyingToDispose?.Dispose();
+        copyToDispose?.Dispose();
     }
 
-    private bool TryGetWrittenMemory(
-        out ReadOnlyMemory<byte> memory)
+    private bool TryGetWrittenMemoryLocked(out ReadOnlyMemory<byte> memory)
     {
         ObjectDisposedHelper.ThrowIf(_disposed, this);
         var memStream = _copy ?? _underlying as MemoryStream;
@@ -77,65 +86,174 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
     /// <exception cref="OverflowException"></exception>
     public async ValueTask<ReadOnlyMemory<byte>> BorrowReadOnlyMemoryAsync(CancellationToken cancellationToken)
     {
-        ObjectDisposedHelper.ThrowIf(_disposed, this);
-        var underlying = _underlying!;
-        if (TryGetWrittenMemory(out var segment))
+        lock (_sync)
         {
-            return segment;
+            ObjectDisposedHelper.ThrowIf(_disposed, this);
+            if (_copyFailed)
+            {
+                throw new InvalidOperationException("Previous stream copy failed or was canceled on a non-seekable stream.");
+            }
+            if (TryGetWrittenMemoryLocked(out var cached))
+            {
+                return cached;
+            }
         }
-        if (_seekToStart)
-        {
-            underlying.Seek(0, SeekOrigin.Begin);
-        }
-        var copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IAsyncMemorySource", underlying.CanSeek ? underlying.Length : 0);
+
+        await _copyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await underlying.CopyToAsync(copy, 81920, cancellationToken).ConfigureAwait(false);
-            copy.Seek(0, SeekOrigin.Begin);
-            _copy = copy;
+            Stream underlying;
+            lock (_sync)
+            {
+                ObjectDisposedHelper.ThrowIf(_disposed, this);
+                if (_copyFailed)
+                {
+                    throw new InvalidOperationException("Previous stream copy failed or was canceled on a non-seekable stream.");
+                }
+                if (TryGetWrittenMemoryLocked(out var cached))
+                {
+                    return cached;
+                }
+                underlying = _underlying!;
+            }
+
+            long? originalPosition = underlying.CanSeek ? underlying.Position : null;
+            if (_seekToStart)
+            {
+                underlying.Seek(0, SeekOrigin.Begin);
+            }
+
+            var copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IAsyncMemorySource", underlying.CanSeek ? underlying.Length : 0);
+            try
+            {
+                await underlying.CopyToAsync(copy, 81920, cancellationToken).ConfigureAwait(false);
+                copy.Seek(0, SeekOrigin.Begin);
+            }
+            catch
+            {
+                copy.Dispose();
+                TryRestoreOrMarkFailed(underlying, originalPosition);
+                throw;
+            }
+
+            lock (_sync)
+            {
+                if (_disposed)
+                {
+                    copy.Dispose();
+                    ObjectDisposedHelper.ThrowIf(true, this);
+                }
+                _copy = copy;
+                if (!TryGetWrittenMemoryLocked(out var segment))
+                {
+                    throw new InvalidOperationException("Could not get RecyclableMemoryStream buffer; please report this bug to support@imazen.io");
+                }
+                return segment;
+            }
         }
-        catch
+        finally
         {
-            copy.Dispose();
-            throw;
+            _copyGate.Release();
         }
-        if (!TryGetWrittenMemory(out segment))
-        {
-            throw new InvalidOperationException("Could not get RecyclableMemoryStream buffer; please report this bug to support@imazen.io");
-        }
-        return segment;
     }
 
     public ReadOnlyMemory<byte> BorrowReadOnlyMemory()
     {
-        ObjectDisposedHelper.ThrowIf(_disposed, this);
-        var underlying = _underlying!;
-        if (TryGetWrittenMemory(out var segment))
+        lock (_sync)
         {
-            return segment;
-        }
-        if (_seekToStart)
-        {
-            underlying.Seek(0, SeekOrigin.Begin);
+            ObjectDisposedHelper.ThrowIf(_disposed, this);
+            if (_copyFailed)
+            {
+                throw new InvalidOperationException("Previous stream copy failed or was canceled on a non-seekable stream.");
+            }
+            if (TryGetWrittenMemoryLocked(out var cached))
+            {
+                return cached;
+            }
         }
 
-        var copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IMemorySource", underlying.CanSeek ? underlying.Length : 0);
+        _copyGate.Wait();
         try
         {
-            underlying.CopyTo(copy);
-            copy.Seek(0, SeekOrigin.Begin);
-            _copy = copy;
+            Stream underlying;
+            lock (_sync)
+            {
+                ObjectDisposedHelper.ThrowIf(_disposed, this);
+                if (_copyFailed)
+                {
+                    throw new InvalidOperationException("Previous stream copy failed or was canceled on a non-seekable stream.");
+                }
+                if (TryGetWrittenMemoryLocked(out var cached))
+                {
+                    return cached;
+                }
+                underlying = _underlying!;
+            }
+
+            long? originalPosition = underlying.CanSeek ? underlying.Position : null;
+            if (_seekToStart)
+            {
+                underlying.Seek(0, SeekOrigin.Begin);
+            }
+
+            var copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IMemorySource", underlying.CanSeek ? underlying.Length : 0);
+            try
+            {
+                underlying.CopyTo(copy);
+                copy.Seek(0, SeekOrigin.Begin);
+            }
+            catch
+            {
+                copy.Dispose();
+                TryRestoreOrMarkFailed(underlying, originalPosition);
+                throw;
+            }
+
+            lock (_sync)
+            {
+                if (_disposed)
+                {
+                    copy.Dispose();
+                    ObjectDisposedHelper.ThrowIf(true, this);
+                }
+                _copy = copy;
+                if (!TryGetWrittenMemoryLocked(out var segment))
+                {
+                    throw new InvalidOperationException("Could not get RecyclableMemoryStream buffer; please report this bug to support@imazen.io");
+                }
+                return segment;
+            }
         }
-        catch
+        finally
         {
-            copy.Dispose();
-            throw;
+            _copyGate.Release();
         }
-        if (!TryGetWrittenMemory(out segment))
+    }
+
+    private void TryRestoreOrMarkFailed(Stream underlying, long? originalPosition)
+    {
+        if (originalPosition.HasValue && underlying.CanSeek)
         {
-            throw new InvalidOperationException("Could not get RecyclableMemoryStream buffer; please report this bug to support@imazen.io");
+            try
+            {
+                underlying.Position = originalPosition.Value;
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                // Underlying was disposed concurrently; nothing to restore.
+                return;
+            }
+            catch
+            {
+                // Fall through and mark failed if restoring position failed.
+            }
         }
-        return segment;
+
+        lock (_sync)
+        {
+            _copyFailed = true;
+        }
     }
 
     public bool AsyncPreferred => _underlying is not MemoryStream && _underlying is not UnmanagedMemoryStream;

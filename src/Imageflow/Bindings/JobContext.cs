@@ -13,6 +13,8 @@ namespace Imageflow.Bindings;
 public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertReady
 {
     private readonly JobContextHandle _handle;
+    private readonly object _lifecycleLock = new();
+    private bool _terminating;
     private List<MemoryHandle>? _pinnedMemory;
     private List<IDisposable>? _toDispose;
 
@@ -337,28 +339,31 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 
     private void RequestCancellation()
     {
-        var added = false;
-        try
+        lock (_lifecycleLock)
         {
-            if (!_handle.IsValid)
+            if (_terminating || !_handle.IsValid)
             {
                 return;
             }
-            _handle.DangerousAddRef(ref added);
-            if (added && _handle.IsValid)
+            var added = false;
+            try
             {
-                NativeMethods.imageflow_context_request_cancellation(_handle);
+                _handle.DangerousAddRef(ref added);
+                if (added && _handle.IsValid)
+                {
+                    NativeMethods.imageflow_context_request_cancellation(_handle);
+                }
             }
-        }
-        catch (ObjectDisposedException)
-        {
-            // Context was disposed concurrently while cancellation was firing; nothing to cancel.
-        }
-        finally
-        {
-            if (added)
+            catch (ObjectDisposedException)
             {
-                _handle.DangerousRelease();
+                // Context was disposed concurrently while cancellation was firing; nothing to cancel.
+            }
+            finally
+            {
+                if (added)
+                {
+                    _handle.DangerousRelease();
+                }
             }
         }
     }
@@ -559,6 +564,11 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
     /// <exception cref="ImageflowAssertionFailed"></exception>
     public void AddInputBytes(int ioId, ReadOnlySpan<byte> data)
     {
+        if (data.IsEmpty)
+        {
+            throw new ArgumentException("Input data cannot be empty", nameof(data));
+        }
+
         AssertReady();
         if (ContainsIoId(ioId))
         {
@@ -667,6 +677,11 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
             throw new ArgumentException(
                 "AddInputBytesPinned callerPromise cannot be MemoryLifetimePromise.MemoryOwnerDisposedByMemorySource",
                 nameof(callerPromise));
+        }
+
+        if (data.IsEmpty)
+        {
+            throw new ArgumentException("Input data cannot be empty", nameof(data));
         }
 
         AssertReady();
@@ -810,11 +825,16 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 
     public void Dispose()
     {
-        if (IsDisposed) return;
-
-        if (Interlocked.Exchange(ref _refCount, 0) > 0)
+        lock (_lifecycleLock)
         {
-            throw new InvalidOperationException("Cannot dispose a JobContext that is still in use.  ");
+            if (_terminating || IsDisposed) return;
+
+            if (Interlocked.Exchange(ref _refCount, 0) > 0)
+            {
+                throw new InvalidOperationException("Cannot dispose a JobContext that is still in use.  ");
+            }
+
+            _terminating = true;
         }
 
         // Do not allocate or throw exceptions unless (disposing)
