@@ -12,11 +12,12 @@ namespace Imageflow.Bindings;
 /// </summary>
 internal sealed class JsonResponseHandle : SafeHandleZeroOrMinusOneIsInvalid, IAssertReady
 {
+    private int _parentReferenced;
+
     public JsonResponseHandle(JobContextHandle parent, IntPtr ptr)
         : base(true)
     {
         ParentContext = parent ?? throw new ArgumentNullException(nameof(parent));
-        SetHandle(ptr);
 
         var addRefSucceeded = false;
         parent.DangerousAddRef(ref addRefSucceeded);
@@ -25,6 +26,8 @@ internal sealed class JsonResponseHandle : SafeHandleZeroOrMinusOneIsInvalid, IA
             throw new ArgumentException("SafeHandle.DangerousAddRef failed", nameof(parent));
         }
 
+        _parentReferenced = 1;
+        SetHandle(ptr);
     }
 
     public JobContextHandle ParentContext { get; }
@@ -50,7 +53,10 @@ internal sealed class JsonResponseHandle : SafeHandleZeroOrMinusOneIsInvalid, IA
             NativeMethods.imageflow_json_response_destroy(ParentContext, handle);
         }
 
-        ParentContext.DangerousRelease();
+        if (Interlocked.Exchange(ref _parentReferenced, 0) == 1)
+        {
+            ParentContext.DangerousRelease();
+        }
         return true;
     }
 }

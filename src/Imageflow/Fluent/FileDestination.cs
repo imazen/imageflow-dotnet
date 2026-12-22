@@ -175,14 +175,14 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
     {
         if (_writeHints == null) throw new InvalidOperationException("Write hints must be set before opening the file.");
         var fileOptions = asynchronous ? FileOptions.Asynchronous : FileOptions.None;
-        if (PerformHardFlush) fileOptions |= FileOptions.WriteThrough;
+        if (UseWriteThrough) fileOptions |= FileOptions.WriteThrough;
 
         int bufferSize = 80 * 1024;
         if (_writeHints?.MultipleWritesExpected == false)
         {
             bufferSize = 1;
         }
-        bufferSize = Math.Max(bufferSize, (int)(_writeHints?.ExpectedSize ?? 0));
+        bufferSize = Math.Max(bufferSize, (int)Math.Min(_writeHints?.ExpectedSize ?? 0, int.MaxValue));
 
         var fileShare = _options.ShareReadAccess ? FileShare.Read : FileShare.None;
 
@@ -269,19 +269,25 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
         _position ??= 0;
         if (_pendingPosition.HasValue) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
         _pendingPosition = _position + data.Length;
-        if (_useFileStream)
+        try
         {
-            await _stream!.WriteMemoryAsync(data, cancellationToken).ConfigureAwait(false);
-        }
+            if (_useFileStream)
+            {
+                await _stream!.WriteMemoryAsync(data, cancellationToken).ConfigureAwait(false);
+            }
 #if NET6_0_OR_GREATER
-        else
-        {
-            await RandomAccess.WriteAsync(_handle!, data, _position.Value, cancellationToken).ConfigureAwait(false);
-        }
+            else
+            {
+                await RandomAccess.WriteAsync(_handle!, data, _position.Value, cancellationToken).ConfigureAwait(false);
+            }
 #endif
-        if (_pendingPosition != _position + data.Length) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
-        _position = _pendingPosition;
-        _pendingPosition = null;
+            if (_pendingPosition != _position + data.Length) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
+            _position = _pendingPosition;
+        }
+        finally
+        {
+            _pendingPosition = null;
+        }
     }
 
     public void Write(ReadOnlySpan<byte> data)
@@ -303,26 +309,32 @@ public sealed class FileDestination : IOutputDestination, IAsyncOutputSink, IOut
         _position ??= 0;
         if (_pendingPosition.HasValue) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
         _pendingPosition = _position + data.Length;
-        if (_useFileStream)
+        try
         {
-            if (memory.HasValue)
+            if (_useFileStream)
             {
-                _stream!.WriteMemory(memory.Value);
+                if (memory.HasValue)
+                {
+                    _stream!.WriteMemory(memory.Value);
+                }
+                else
+                {
+                    _stream!.WriteSpan(data);
+                }
             }
+#if NET6_0_OR_GREATER
             else
             {
-                _stream!.WriteSpan(data);
+                RandomAccess.Write(_handle!, data, _position!.Value);
             }
-        }
-#if NET6_0_OR_GREATER
-        else
-        {
-            RandomAccess.Write(_handle!, data, _position!.Value);
-        }
 #endif
-        if (_pendingPosition != _position + data.Length) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
-        _position = _pendingPosition;
-        _pendingPosition = null;
+            if (_pendingPosition != _position + data.Length) throw new InvalidOperationException("Write already pending; cannot issue overlapping write calls");
+            _position = _pendingPosition;
+        }
+        finally
+        {
+            _pendingPosition = null;
+        }
     }
 }
 

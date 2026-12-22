@@ -533,7 +533,7 @@ public class ImageJob : IDisposable
             {
                 StandardErrorEncoding = Encoding.UTF8,
                 StandardOutputEncoding = Encoding.UTF8,
-                Arguments = $" v0.1/build --json {job.JsonPath}",
+                Arguments = $"v0.1/build --json \"{job.JsonPath}\"",
                 CreateNoWindow = true,
                 FileName = imageflowToolPath
             };
@@ -544,9 +544,9 @@ public class ImageJob : IDisposable
                     job.JsonPath);
             }
 
-            var results = await ProcessEx.RunAsync(startInfo, cancellationToken).ConfigureAwait(false);
+            using var results = await ProcessEx.RunAsync(startInfo, cancellationToken).ConfigureAwait(false);
 
-            var output = results.GetBufferedOutputStream();
+            using var output = results.GetBufferedOutputStream();
             var errors = results.GetStandardErrorString();
 
             if (results.ExitCode != 0)
@@ -573,7 +573,7 @@ public class ImageJob : IDisposable
 
             await job.CopyOutputsToDestinations(cancellationToken).ConfigureAwait(false);
 
-            var outputMemory = output.GetWrittenMemory();
+            var outputMemory = output.GetWrittenMemory().ToArray();
             return BuildJobResult.From(new MemoryJsonResponse(results.ExitCode, outputMemory), _outputs);
         }
     }

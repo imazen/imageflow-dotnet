@@ -71,6 +71,12 @@ public sealed class MemorySource : IAsyncMemorySource, IMemorySource
 
     public static IAsyncMemorySource Borrow(ArraySegment<byte> borrowedMemory, MemoryLifetimePromise promise)
     {
+        if (promise == MemoryLifetimePromise.MemoryOwnerDisposedByMemorySource)
+        {
+            throw new ArgumentException(
+                "MemoryLifetimePromise.MemoryNowOwnedByMemorySource is not valid for Borrow");
+        }
+
         return new MemorySource(borrowedMemory, null, promise);
     }
     public static IAsyncMemorySource Borrow(byte[] borrowedMemory, int offset, int length, MemoryLifetimePromise promise)

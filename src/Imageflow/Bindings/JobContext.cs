@@ -337,9 +337,29 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
 
     private void RequestCancellation()
     {
-        if (!IsDisposed && Handle.IsValid)
+        var added = false;
+        try
         {
-            NativeMethods.imageflow_context_request_cancellation(Handle);
+            if (!_handle.IsValid)
+            {
+                return;
+            }
+            _handle.DangerousAddRef(ref added);
+            if (added && _handle.IsValid)
+            {
+                NativeMethods.imageflow_context_request_cancellation(_handle);
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Context was disposed concurrently while cancellation was firing; nothing to cancel.
+        }
+        finally
+        {
+            if (added)
+            {
+                _handle.DangerousRelease();
+            }
         }
     }
 
@@ -378,6 +398,10 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
                     // check HasError, throw exception with our input JSON too
                     if (HasError)
                     {
+                        if (ptr != IntPtr.Zero)
+                        {
+                            NativeMethods.imageflow_json_response_destroy(Handle, ptr);
+                        }
                         var jsonStr = TextHelpers.Utf8ToString(utf8Json);
                         if (jsonStr.Length > 4000) jsonStr = jsonStr[..4000] + "\n[..truncated]";
                         throw ImageflowException.FromContext(Handle, 2048, "JSON:\n" + jsonStr);
@@ -512,7 +536,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
             throw new ArgumentOutOfRangeException(nameof(count), " count must be less than or equal to int.MaxValue");
         }
 
-        if (offset < 0 || offset > buffer.LongLength - 1)
+        if (offset < 0 || offset > buffer.LongLength)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), offset, "Offset must be within array bounds");
         }
@@ -612,7 +636,7 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
             throw new ArgumentOutOfRangeException(nameof(count), " count must be less than or equal to int.MaxValue");
         }
 
-        if (offset < 0 || offset > buffer.LongLength - 1)
+        if (offset < 0 || offset > buffer.LongLength)
         {
             throw new ArgumentOutOfRangeException(nameof(offset), offset, "Offset must be within array bounds");
         }
@@ -731,6 +755,11 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
             throw new ImageflowAssertionFailed("AssertReady should raise an exception if method fails");
         }
 
+        if (bufferSize.ToUInt64() > int.MaxValue)
+        {
+            throw new OverflowException("Output buffer exceeds 2GB");
+        }
+
         return new Span<byte>((void*)buffer, (int)bufferSize);
     }
 
@@ -755,6 +784,11 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
         {
             AssertReady();
             throw new ImageflowAssertionFailed("AssertReady should raise an exception if method fails");
+        }
+
+        if (bufferSize.ToUInt64() > int.MaxValue)
+        {
+            throw new OverflowException("Output buffer exceeds 2GB");
         }
 
         return SafeHandleMemoryManager.BorrowFromHandle(_handle, buffer, (uint)bufferSize);

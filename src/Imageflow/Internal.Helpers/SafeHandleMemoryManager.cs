@@ -49,6 +49,10 @@ internal sealed unsafe class SafeHandleMemoryManager : MemoryManager<byte>
         {
             throw new ArgumentException("Pointer is invalid", nameof(pointer));
         }
+        if (length > int.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(length), "Buffer length cannot exceed int.MaxValue");
+        }
         var addRefSucceeded = false;
         outerHandle.DangerousAddRef(ref addRefSucceeded);
         if (!addRefSucceeded)
@@ -56,7 +60,15 @@ internal sealed unsafe class SafeHandleMemoryManager : MemoryManager<byte>
             throw new ArgumentException("SafeHandle.DangerousAddRef failed", nameof(outerHandle));
         }
         var addRefSucceeded2 = false;
-        innerHandle?.DangerousAddRef(ref addRefSucceeded2);
+        try
+        {
+            innerHandle?.DangerousAddRef(ref addRefSucceeded2);
+        }
+        catch
+        {
+            outerHandle.DangerousRelease();
+            throw;
+        }
         if (innerHandle != null && !addRefSucceeded2)
         {
             outerHandle.DangerousRelease();
@@ -73,26 +85,30 @@ internal sealed unsafe class SafeHandleMemoryManager : MemoryManager<byte>
         }
     }
 
-    public IntPtr Pointer => _pointer;
+    public IntPtr Pointer => Volatile.Read(ref _pointer);
 
     public override Span<byte> GetSpan()
     {
+        var ptr = Volatile.Read(ref _pointer);
+        ObjectDisposedHelper.ThrowIf(ptr == IntPtr.Zero, this);
         if (_length == 0)
         {
             return Span<byte>.Empty;
         }
 
-        return new Span<byte>((void*)_pointer, (int)_length);
+        return new Span<byte>((void*)ptr, (int)_length);
     }
 
     public override MemoryHandle Pin(int elementIndex = 0)
     {
+        var ptr = Volatile.Read(ref _pointer);
+        ObjectDisposedHelper.ThrowIf(ptr == IntPtr.Zero, this);
         if ((uint)elementIndex > _length)
         {
             throw new ArgumentOutOfRangeException(nameof(elementIndex));
         }
 
-        return new MemoryHandle(Unsafe.Add<byte>((void*)_pointer, elementIndex), default, this);
+        return new MemoryHandle(Unsafe.Add<byte>((void*)ptr, elementIndex), default, this);
     }
 
     public override void Unpin()

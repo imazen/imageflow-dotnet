@@ -108,6 +108,7 @@ public class FinishJobBuilder : IDisposable
         finally
         {
             _builder.Dispose();
+            Dispose();
         }
 
         return r;

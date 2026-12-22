@@ -8,6 +8,7 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
 {
     private BufferedStreamSource(Stream stream, bool disposeUnderlying, bool seekToStart)
     {
+        Argument.ThrowIfNull(stream);
         if (!stream.CanSeek && seekToStart)
         {
             throw new ArgumentException("Stream must be seekable if seekToStart is true");
@@ -86,9 +87,18 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
         {
             underlying.Seek(0, SeekOrigin.Begin);
         }
-        _copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IAsyncMemorySource", underlying.CanSeek ? underlying.Length : 0);
-        await underlying.CopyToAsync(_copy, 81920, cancellationToken).ConfigureAwait(false);
-        _copy.Seek(0, SeekOrigin.Begin);
+        var copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IAsyncMemorySource", underlying.CanSeek ? underlying.Length : 0);
+        try
+        {
+            await underlying.CopyToAsync(copy, 81920, cancellationToken).ConfigureAwait(false);
+            copy.Seek(0, SeekOrigin.Begin);
+            _copy = copy;
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
         if (!TryGetWrittenMemory(out segment))
         {
             throw new InvalidOperationException("Could not get RecyclableMemoryStream buffer; please report this bug to support@imazen.io");
@@ -109,9 +119,18 @@ public sealed class BufferedStreamSource : IAsyncMemorySource, IMemorySource
             underlying.Seek(0, SeekOrigin.Begin);
         }
 
-        _copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IMemorySource", underlying.CanSeek ? underlying.Length : 0);
-        underlying.CopyTo(_copy);
-        _copy.Seek(0, SeekOrigin.Begin);
+        var copy = new RecyclableMemoryStream(Mgr, "BufferedStreamSource: IMemorySource", underlying.CanSeek ? underlying.Length : 0);
+        try
+        {
+            underlying.CopyTo(copy);
+            copy.Seek(0, SeekOrigin.Begin);
+            _copy = copy;
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
         if (!TryGetWrittenMemory(out segment))
         {
             throw new InvalidOperationException("Could not get RecyclableMemoryStream buffer; please report this bug to support@imazen.io");

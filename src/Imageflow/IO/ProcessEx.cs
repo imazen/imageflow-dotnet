@@ -34,12 +34,14 @@ internal sealed
         // Initial alloc is optimized for ascii
         var stream = Mgr.GetStream("stdout bytes", strings.Sum(s => s.Length));
         var utf8NoBom = new UTF8Encoding(false);
-        var streamWriter = new StreamWriter(stream, utf8NoBom, 4096, true);
-        foreach (var str in strings)
+        using (var streamWriter = new StreamWriter(stream, utf8NoBom, 4096, true))
         {
-            streamWriter.Write(str);
+            foreach (var str in strings)
+            {
+                streamWriter.Write(str);
+            }
+            streamWriter.Flush();
         }
-        streamWriter.Flush();
         stream.Seek(0, SeekOrigin.Begin);
         return stream;
     }
@@ -64,7 +66,7 @@ internal static class ProcessEx
         processStartInfo.RedirectStandardOutput = true;
         processStartInfo.RedirectStandardError = true;
 
-        var tcs = new TaskCompletionSource<ProcessResults>();
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var standardOutput = new List<string>();
         var standardError = new List<string>();
@@ -75,7 +77,7 @@ internal static class ProcessEx
             EnableRaisingEvents = true
         };
 
-        var standardOutputResults = new TaskCompletionSource<string[]>();
+        var standardOutputResults = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         process.OutputDataReceived += (_, args) =>
         {
             if (args.Data != null)
@@ -84,11 +86,11 @@ internal static class ProcessEx
             }
             else
             {
-                standardOutputResults.SetResult(standardOutput.ToArray());
+                standardOutputResults.TrySetResult(standardOutput.ToArray());
             }
         };
 
-        var standardErrorResults = new TaskCompletionSource<string[]>();
+        var standardErrorResults = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         process.ErrorDataReceived += (_, args) =>
         {
             if (args.Data != null)
@@ -97,42 +99,51 @@ internal static class ProcessEx
             }
             else
             {
-                standardErrorResults.SetResult(standardError.ToArray());
+                standardErrorResults.TrySetResult(standardError.ToArray());
             }
         };
 
         process.Exited += (_, args) =>
         {
-            // Since the Exited event can happen asynchronously to the output and error events,
-            // we use the task results for stdout/stderr to ensure they both closed
-            tcs.TrySetResult(new ProcessResults(process, standardOutputResults.Task.Result, standardErrorResults.Task.Result));
+            tcs.TrySetResult(true);
         };
 
-        using (cancellationToken.Register(
-            callback: () =>
-            {
-                tcs.TrySetCanceled();
-                try
-                {
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                    }
-                }
-                catch (InvalidOperationException) { }
-            }))
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (process.Start() == false)
+            using (cancellationToken.Register(
+                callback: () =>
+                {
+                    tcs.TrySetCanceled(cancellationToken);
+                    try
+                    {
+                        if (!process.HasExited)
+                        {
+                            process.Kill();
+                        }
+                    }
+                    catch (InvalidOperationException) { }
+                }))
             {
-                tcs.TrySetException(new InvalidOperationException("Failed to start process"));
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (process.Start() == false)
+                {
+                    throw new InvalidOperationException("Failed to start process");
+                }
+
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+
+                await tcs.Task.ConfigureAwait(false);
+                var stdout = await standardOutputResults.Task.ConfigureAwait(false);
+                var stderr = await standardErrorResults.Task.ConfigureAwait(false);
+                return new ProcessResults(process, stdout, stderr);
             }
-
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-
-            return await tcs.Task.ConfigureAwait(false);
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
         }
     }
 }

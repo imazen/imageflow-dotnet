@@ -53,7 +53,7 @@ internal static class TextHelpers
             }
             buffer[i] = (byte)text[i];
         }
-        buffer[^1] = 0;
+        buffer[text.Length] = 0;
         bytesUsed = text.Length + 1;
         return true;
     }

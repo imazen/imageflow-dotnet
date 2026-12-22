@@ -48,6 +48,7 @@ public class BytesDestination : IOutputDestination, IOutputSink, IAsyncOutputSin
 
     public Task FlushAsync(CancellationToken cancellationToken)
     {
+        ThrowIfDisposed();
         if (_m == null)
         {
             throw new ImageflowAssertionFailed("BytesDestination.FlushAsync called before RequestCapacityAsync");
