@@ -124,11 +124,28 @@ public class TestAuditFixes0152
             // Unpinning releases the retained reference and frees the underlying handle.
             pin.Dispose();
             Assert.True(handle.Released);
+
+            // An unmatched Unpin must fail loudly rather than hiding pin-count bugs.
+            Assert.Throws<InvalidOperationException>(() => manager.Unpin());
         }
         finally
         {
             Marshal.FreeHGlobal(unmanaged);
         }
+    }
+
+    [Fact]
+    public async Task BufferedStreamSource_MemoryStreamFastPath_DoesNotAllocateCopyGate()
+    {
+        using var ms = new MemoryStream(TinyPng, 0, TinyPng.Length, writable: false, publiclyVisible: true);
+        using var source = BufferedStreamSource.BorrowEntireStream(ms);
+
+        var bytes = await source.BorrowReadOnlyMemoryAsync(CancellationToken.None);
+        Assert.Equal(TinyPng, bytes.ToArray());
+
+        var gateField = typeof(BufferedStreamSource).GetField("_copyGate",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        Assert.Null(gateField.GetValue(source));
     }
 
     [Fact]

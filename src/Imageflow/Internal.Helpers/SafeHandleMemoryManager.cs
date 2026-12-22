@@ -135,14 +135,15 @@ internal sealed unsafe class SafeHandleMemoryManager : MemoryManager<byte>
         var releaseNow = false;
         lock (_sync)
         {
-            if (_pinCount > 0)
+            if (_pinCount == 0)
             {
-                _pinCount--;
-                if (_pinCount == 0 && _disposed && _pointer != IntPtr.Zero)
-                {
-                    _pointer = IntPtr.Zero;
-                    releaseNow = true;
-                }
+                throw new InvalidOperationException("Unpin called more times than Pin.");
+            }
+            _pinCount--;
+            if (_pinCount == 0 && _disposed && _pointer != IntPtr.Zero)
+            {
+                _pointer = IntPtr.Zero;
+                releaseNow = true;
             }
         }
 

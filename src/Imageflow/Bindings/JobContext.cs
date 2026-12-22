@@ -369,7 +369,8 @@ public sealed class JobContext : CriticalFinalizerObject, IDisposable, IAssertRe
         if (cancellationToken.CanBeCanceled)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            registration = cancellationToken.Register(() => TryRequestCancellation());
+            registration = cancellationToken.Register(
+                static state => ((JobContext)state!).TryRequestCancellation(), this);
         }
         try
         {
