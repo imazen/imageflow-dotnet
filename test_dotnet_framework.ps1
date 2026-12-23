@@ -163,7 +163,7 @@ function Invoke-Step {
 
     Write-Host "=== $StepName ===" -ForegroundColor Cyan
     try {
-        $result = & $StepCode
+        & $StepCode | Out-Host
         if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne $null) {
             throw "Step failed with exit code $LASTEXITCODE"
         }
@@ -353,14 +353,16 @@ foreach ($testDll in $testProjects) {
         }
 
         $stepName = "Running tests for $testDll on $platform"
-        Invoke-Step $stepName {
-            if ($platformArg) {
-                dotnet test $testDll $platformArg
-            } else {
-                dotnet test $testDll
-            }
+        $testArgs = @($testDll)
+        if ($platformArg) { $testArgs += $platformArg }
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            $testArgs += '--logger:trx', "--ResultsDirectory:TestResults\$platform"
+        }
+        $passed = Invoke-Step $stepName {
+            dotnet test @testArgs
             if ($LASTEXITCODE -ne 0) { throw "dotnet test failed for $testDll on $platform" }
         } -ContinueOnError
+        if (-not $passed) { $finalExitCode = 1 }
     }
 }
 
