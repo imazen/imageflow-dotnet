@@ -1,13 +1,9 @@
-<?xml version="1.0" encoding="utf-8" ?>
-<Project
-  ToolsVersion="15.0"
-  DefaultTargets="Build"
-  xmlns="http://schemas.microsoft.com/developer/msbuild/2003"
->
-  <Import
-    Project="..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.props"
-    Condition="Exists('..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.props')"
-  />
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.props" Condition="Exists('..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.props')" />
+  <Import Project="..\..\src\packages\Microsoft.Testing.Extensions.Telemetry.2.5.3\build\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.props" Condition="Exists('..\..\src\packages\Microsoft.Testing.Extensions.Telemetry.2.5.3\build\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.props')" />
+  <Import Project="..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.props" Condition="Exists('..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.props')" />
+  <Import Project="..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.props" Condition="Exists('..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.props')" />
   <PropertyGroup>
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
     <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
@@ -18,24 +14,17 @@
     <AssemblyName>Imageflow.TestDotNetFull</AssemblyName>
     <TargetFrameworkVersion>v4.6.2</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
-    <ProjectTypeGuids
-    >{3AC096D0-A1C2-E12C-1390-A8335801FDAB};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
-    <VisualStudioVersion
-      Condition="'$(VisualStudioVersion)' == ''"
-    >15.0</VisualStudioVersion>
-    <VSToolsPath
-      Condition="'$(VSToolsPath)' == ''"
-    >$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)</VSToolsPath>
-    <ReferencePath
-    >$(ProgramFiles)\Common Files\microsoft shared\VSTT\$(VisualStudioVersion)\UITestExtensionPackages</ReferencePath>
+    <ProjectTypeGuids>{3AC096D0-A1C2-E12C-1390-A8335801FDAB};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
+    <VisualStudioVersion Condition="'$(VisualStudioVersion)' == ''">15.0</VisualStudioVersion>
+    <VSToolsPath Condition="'$(VSToolsPath)' == ''">$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)</VSToolsPath>
+    <ReferencePath>$(ProgramFiles)\Common Files\microsoft shared\VSTT\$(VisualStudioVersion)\UITestExtensionPackages</ReferencePath>
     <IsCodedUITest>False</IsCodedUITest>
     <TestProjectType>UnitTest</TestProjectType>
     <NuGetPackageImportStamp>
     </NuGetPackageImportStamp>
     <TargetFrameworkProfile />
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
-    <GenerateBindingRedirectsOutputType
-    >true</GenerateBindingRedirectsOutputType>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
     <DebugSymbols>true</DebugSymbols>
@@ -46,9 +35,7 @@
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
-  <PropertyGroup
-    Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' "
-  >
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>
     <OutputPath>bin\Release\</OutputPath>
@@ -57,13 +44,235 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="System" />
-    <Reference Include="System.Core" />
-    <Reference Include="MSTest.TestFramework">
-      <HintPath>..\..\src\packages\MSTest.TestFramework.4.0.1\lib\net462\MSTest.TestFramework.dll</HintPath>
+    <Reference Include="Azure.Core, Version=1.65.0.0, Culture=neutral, PublicKeyToken=92742159e12e44c8">
+      <HintPath>..\..\src\packages\Azure.Core.1.65.0\lib\net462\Azure.Core.dll</HintPath>
+      <Private>True</Private>
     </Reference>
-    <Reference Include="MSTest.TestFramework.Extensions">
-      <HintPath>..\..\src\packages\MSTest.TestFramework.4.0.1\lib\net462\MSTest.TestFramework.Extensions.dll</HintPath>
+    <Reference Include="Azure.Monitor.OpenTelemetry.Exporter, Version=1.10.0.0, Culture=neutral, PublicKeyToken=92742159e12e44c8">
+      <HintPath>..\..\src\packages\Azure.Monitor.OpenTelemetry.Exporter.1.10.0\lib\netstandard2.0\Azure.Monitor.OpenTelemetry.Exporter.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.ApplicationInsights, Version=3.2.0.1, Culture=neutral, PublicKeyToken=31bf3856ad364e35">
+      <HintPath>..\..\src\packages\Microsoft.ApplicationInsights.3.2.0\lib\net462\Microsoft.ApplicationInsights.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Bcl.AsyncInterfaces, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\Microsoft.Bcl.AsyncInterfaces.11.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Configuration, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Configuration.11.0.0\lib\net462\Microsoft.Extensions.Configuration.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Configuration.Abstractions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Configuration.Abstractions.11.0.0\lib\net462\Microsoft.Extensions.Configuration.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Configuration.Binder, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Configuration.Binder.11.0.0\lib\net462\Microsoft.Extensions.Configuration.Binder.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Configuration.EnvironmentVariables, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Configuration.EnvironmentVariables.11.0.0\lib\net462\Microsoft.Extensions.Configuration.EnvironmentVariables.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.DependencyInjection, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.DependencyInjection.11.0.0\lib\net462\Microsoft.Extensions.DependencyInjection.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.DependencyInjection.Abstractions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.DependencyInjection.Abstractions.11.0.0\lib\net462\Microsoft.Extensions.DependencyInjection.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Diagnostics.Abstractions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Diagnostics.Abstractions.11.0.0\lib\net462\Microsoft.Extensions.Diagnostics.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.FileProviders.Abstractions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.FileProviders.Abstractions.11.0.0\lib\net462\Microsoft.Extensions.FileProviders.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Hosting.Abstractions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Hosting.Abstractions.11.0.0\lib\net462\Microsoft.Extensions.Hosting.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Logging, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Logging.11.0.0\lib\net462\Microsoft.Extensions.Logging.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Logging.Abstractions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Logging.Abstractions.11.0.0\lib\net462\Microsoft.Extensions.Logging.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Logging.Configuration, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Logging.Configuration.11.0.0\lib\net462\Microsoft.Extensions.Logging.Configuration.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Options, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Options.11.0.0\lib\net462\Microsoft.Extensions.Options.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Options.ConfigurationExtensions, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Options.ConfigurationExtensions.11.0.0\lib\net462\Microsoft.Extensions.Options.ConfigurationExtensions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Extensions.Primitives, Version=11.0.0.0, Culture=neutral, PublicKeyToken=adb9793829ddae60">
+      <HintPath>..\..\src\packages\Microsoft.Extensions.Primitives.11.0.0\lib\net462\Microsoft.Extensions.Primitives.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Identity.Client, Version=4.93.0.0, Culture=neutral, PublicKeyToken=0a613f4dd989e8ae">
+      <HintPath>..\..\src\packages\Microsoft.Identity.Client.4.93.0\lib\net462\Microsoft.Identity.Client.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Identity.Client.Extensions.Msal, Version=4.93.0.0, Culture=neutral, PublicKeyToken=0a613f4dd989e8ae">
+      <HintPath>..\..\src\packages\Microsoft.Identity.Client.Extensions.Msal.4.93.0\lib\netstandard2.0\Microsoft.Identity.Client.Extensions.Msal.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.IdentityModel.Abstractions, Version=8.25.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35">
+      <HintPath>..\..\src\packages\Microsoft.IdentityModel.Abstractions.8.25.0\lib\net462\Microsoft.IdentityModel.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Testing.Extensions.MSBuild, Version=2.5.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\lib\netstandard2.0\Microsoft.Testing.Extensions.MSBuild.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Testing.Extensions.Telemetry, Version=2.5.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.Testing.Extensions.Telemetry.2.5.3\lib\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Testing.Extensions.TrxReport.Abstractions, Version=2.5.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.Testing.Extensions.TrxReport.Abstractions.2.5.3\lib\netstandard2.0\Microsoft.Testing.Extensions.TrxReport.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.Testing.Platform, Version=2.5.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.Testing.Platform.2.5.3\lib\netstandard2.0\Microsoft.Testing.Platform.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.TestPlatform.CoreUtilities, Version=15.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.TestPlatform.ObjectModel.18.12.0\lib\net462\Microsoft.TestPlatform.CoreUtilities.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.TestPlatform.PlatformAbstractions, Version=15.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.TestPlatform.ObjectModel.18.12.0\lib\net462\Microsoft.TestPlatform.PlatformAbstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.VisualStudio.TestPlatform.ObjectModel, Version=15.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\Microsoft.TestPlatform.ObjectModel.18.12.0\lib\net462\Microsoft.VisualStudio.TestPlatform.ObjectModel.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="MSTest.TestFramework, Version=4.5.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\MSTest.TestFramework.4.5.3\lib\net462\MSTest.TestFramework.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="MSTest.TestFramework.Extensions, Version=4.5.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\MSTest.TestFramework.4.5.3\lib\net462\MSTest.TestFramework.Extensions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="OpenTelemetry, Version=1.0.0.0, Culture=neutral, PublicKeyToken=7bd6737fe5b67e3c">
+      <HintPath>..\..\src\packages\OpenTelemetry.1.21.0\lib\net462\OpenTelemetry.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="OpenTelemetry.Api, Version=1.0.0.0, Culture=neutral, PublicKeyToken=7bd6737fe5b67e3c">
+      <HintPath>..\..\src\packages\OpenTelemetry.Api.1.21.0\lib\net462\OpenTelemetry.Api.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="OpenTelemetry.Api.ProviderBuilderExtensions, Version=1.0.0.0, Culture=neutral, PublicKeyToken=7bd6737fe5b67e3c">
+      <HintPath>..\..\src\packages\OpenTelemetry.Api.ProviderBuilderExtensions.1.21.0\lib\net462\OpenTelemetry.Api.ProviderBuilderExtensions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="OpenTelemetry.Extensions.Hosting, Version=1.0.0.0, Culture=neutral, PublicKeyToken=7bd6737fe5b67e3c">
+      <HintPath>..\..\src\packages\OpenTelemetry.Extensions.Hosting.1.21.0\lib\net462\OpenTelemetry.Extensions.Hosting.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="OpenTelemetry.PersistentStorage.Abstractions, Version=1.2.0.1613, Culture=neutral, PublicKeyToken=7bd6737fe5b67e3c">
+      <HintPath>..\..\src\packages\OpenTelemetry.PersistentStorage.Abstractions.1.2.0\lib\net462\OpenTelemetry.PersistentStorage.Abstractions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="OpenTelemetry.PersistentStorage.FileSystem, Version=1.2.0.1613, Culture=neutral, PublicKeyToken=7bd6737fe5b67e3c">
+      <HintPath>..\..\src\packages\OpenTelemetry.PersistentStorage.FileSystem.1.2.0\lib\net462\OpenTelemetry.PersistentStorage.FileSystem.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.Buffers, Version=4.0.5.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Buffers.4.6.1\lib\net462\System.Buffers.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.ClientModel, Version=1.17.0.0, Culture=neutral, PublicKeyToken=92742159e12e44c8">
+      <HintPath>..\..\src\packages\System.ClientModel.1.17.0\lib\netstandard2.0\System.ClientModel.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Collections.Immutable, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Collections.Immutable.11.0.0\lib\net462\System.Collections.Immutable.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Core" />
+    <Reference Include="System.Diagnostics.DiagnosticSource, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Diagnostics.DiagnosticSource.11.0.0\lib\net462\System.Diagnostics.DiagnosticSource.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Formats.Asn1, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Formats.Asn1.11.0.0\lib\net462\System.Formats.Asn1.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.IO.FileSystem.AccessControl, Version=5.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.IO.FileSystem.AccessControl.5.0.0\lib\net461\System.IO.FileSystem.AccessControl.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.IO.Pipelines, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.IO.Pipelines.11.0.0\lib\net462\System.IO.Pipelines.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Memory, Version=4.0.5.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Memory.4.6.3\lib\net462\System.Memory.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Memory.Data, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Memory.Data.11.0.0\lib\net462\System.Memory.Data.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Net.ServerSentEvents, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Net.ServerSentEvents.11.0.0\lib\net462\System.Net.ServerSentEvents.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Numerics.Vectors, Version=4.1.6.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Numerics.Vectors.4.6.1\lib\net462\System.Numerics.Vectors.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Reflection.Metadata, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Reflection.Metadata.11.0.0\lib\net462\System.Reflection.Metadata.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Runtime.CompilerServices.Unsafe, Version=6.0.3.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Runtime.CompilerServices.Unsafe.6.1.2\lib\net462\System.Runtime.CompilerServices.Unsafe.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Security.AccessControl, Version=6.0.0.1, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Security.AccessControl.6.0.1\lib\net461\System.Security.AccessControl.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Security.Cryptography.ProtectedData, Version=11.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Security.Cryptography.ProtectedData.11.0.0\lib\net462\System.Security.Cryptography.ProtectedData.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Security.Principal.Windows, Version=5.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
+      <HintPath>..\..\src\packages\System.Security.Principal.Windows.5.0.0\lib\net461\System.Security.Principal.Windows.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Text.Encodings.Web, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Text.Encodings.Web.11.0.0\lib\net462\System.Text.Encodings.Web.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Text.Json, Version=11.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Text.Json.11.0.0\lib\net462\System.Text.Json.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.Threading.Tasks.Extensions, Version=4.2.4.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.Threading.Tasks.Extensions.4.6.3\lib\net462\System.Threading.Tasks.Extensions.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="System.ValueTuple, Version=4.0.5.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51">
+      <HintPath>..\..\src\packages\System.ValueTuple.4.6.2\lib\net462\System.ValueTuple.dll</HintPath>
+      <Private>True</Private>
     </Reference>
   </ItemGroup>
   <ItemGroup>
@@ -82,47 +291,28 @@
   <ItemGroup>
     <Content Include="test-legacy-dotnet.ps1" />
   </ItemGroup>
-  <Import
-    Project="$(VSToolsPath)\TeamTest\Microsoft.TestTools.targets"
-    Condition="Exists('$(VSToolsPath)\TeamTest\Microsoft.TestTools.targets')"
-  />
+  <Import Project="$(VSToolsPath)\TeamTest\Microsoft.TestTools.targets" Condition="Exists('$(VSToolsPath)\TeamTest\Microsoft.TestTools.targets')" />
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
-      <ErrorText
-      >This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}.</ErrorText>
+      <ErrorText>This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}.</ErrorText>
     </PropertyGroup>
-    <Error
-      Condition="!Exists('..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.props')"
-      Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.props'))"
-    />
-    <Error
-      Condition="!Exists('..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.targets')"
-      Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.targets'))"
-    />
-    <Error
-      Condition="!Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets')"
-      Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets'))"
-    />
-    <Error
-      Condition="!Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets')"
-      Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets'))"
-    />
+    <Error Condition="!Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets'))" />
+    <Error Condition="!Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets'))" />
+    <Error Condition="!Exists('..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.props')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.props'))" />
+    <Error Condition="!Exists('..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.targets'))" />
+    <Error Condition="!Exists('..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.props')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.props'))" />
+    <Error Condition="!Exists('..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.targets'))" />
+    <Error Condition="!Exists('..\..\src\packages\MSTest.TestFramework.4.5.3\build\net462\MSTest.TestFramework.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\MSTest.TestFramework.4.5.3\build\net462\MSTest.TestFramework.targets'))" />
+    <Error Condition="!Exists('..\..\src\packages\Microsoft.Testing.Extensions.Telemetry.2.5.3\build\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.props')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\Microsoft.Testing.Extensions.Telemetry.2.5.3\build\netstandard2.0\Microsoft.Testing.Extensions.Telemetry.props'))" />
+    <Error Condition="!Exists('..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.props')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.props'))" />
+    <Error Condition="!Exists('..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.targets'))" />
   </Target>
-  <Import
-    Project="..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.1.1-rc10\build\net45\Imageflow.NativeRuntime.win-x86_64.targets"
-    Condition="Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.1.1-rc10\build\net45\Imageflow.NativeRuntime.win-x86_64.targets')"
-  />
-  <Import
-    Project="..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets"
-    Condition="Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets')"
-  />
-  <Import
-    Project="..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets"
-    Condition="Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets')"
-  />
-  <Import
-    Project="..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.targets"
-    Condition="Exists('..\..\src\packages\MSTest.TestAdapter.4.0.1\build\net462\MSTest.TestAdapter.targets')"
-  />
+  <Import Project="..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.1.1-rc10\build\net45\Imageflow.NativeRuntime.win-x86_64.targets" Condition="Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.1.1-rc10\build\net45\Imageflow.NativeRuntime.win-x86_64.targets')" />
+  <Import Project="..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets" Condition="Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86_64.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86_64.targets')" />
+  <Import Project="..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets" Condition="Exists('..\..\src\packages\Imageflow.NativeRuntime.win-x86.2.2.0-rc01\build\net45\Imageflow.NativeRuntime.win-x86.targets')" />
+  <Import Project="..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.targets" Condition="Exists('..\..\src\packages\Microsoft.Testing.Platform.2.5.3\build\netstandard2.0\Microsoft.Testing.Platform.targets')" />
+  <Import Project="..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.targets" Condition="Exists('..\..\src\packages\Microsoft.Testing.Platform.MSBuild.2.5.3\build\Microsoft.Testing.Platform.MSBuild.targets')" />
+  <Import Project="..\..\src\packages\MSTest.TestFramework.4.5.3\build\net462\MSTest.TestFramework.targets" Condition="Exists('..\..\src\packages\MSTest.TestFramework.4.5.3\build\net462\MSTest.TestFramework.targets')" />
+  <Import Project="..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.targets" Condition="Exists('..\..\src\packages\MSTest.TestAdapter.4.5.3\build\net462\MSTest.TestAdapter.targets')" />
 </Project>

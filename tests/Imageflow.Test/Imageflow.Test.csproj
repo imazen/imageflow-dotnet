@@ -44,22 +44,22 @@
     <PackageReference Include="Imageflow.NativeTool.linux-x64" Version="2.2.0-rc01"/>
     <PackageReference Include="Imageflow.NativeTool.osx-x86_64" Version="2.2.0-rc01"/>
     <PackageReference Include="Imageflow.NativeTool.osx-arm64" Version="2.2.0-rc01"/>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.extensibility.execution" Version="2.*" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.1">
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Newtonsoft.Json" Version="[13.0.3,14)" />
-    <PackageReference Include="coverlet.collector" Version="6.0.4">
+    <PackageReference Include="Newtonsoft.Json" Version="[13.0.4, 14.0.0)" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="8.*" PrivateAssets="All" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.*" PrivateAssets="All" />
     <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" Version="[3.*,4)" />
     <!-- PolySharp is only needed for .NET Framework 4.8.1 -->
     <PackageReference Include="PolySharp" Version="1.15.0" Condition="'$(TargetFramework)' == 'net481'">

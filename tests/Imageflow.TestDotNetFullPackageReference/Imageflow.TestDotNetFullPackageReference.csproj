@@ -78,10 +78,10 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="MSTest.TestAdapter">
-      <Version>3.11.1</Version>
+      <Version>4.5.3</Version>
     </PackageReference>
     <PackageReference Include="MSTest.TestFramework">
-      <Version>3.11.1</Version>
+      <Version>4.5.3</Version>
     </PackageReference>
   </ItemGroup>
   <Import
